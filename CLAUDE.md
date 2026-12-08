@@ -380,6 +380,23 @@ content until the next hourly rebuild, which is the freshness bug in miniature. 
 entirely is also wrong: `dev` would stay strictly behind `main`, and the *next* release would hit a
 `catalog.json` conflict on a PR that should have merged cleanly.
 
+**If `--ff-only` refuses**, `dev` gained commits after the release branch was cut. This is usually CI's
+own `chore: rebuild catalog.json (dev channel)`, pushed after the last merge into `dev`, and it
+happened on the 2026-12-08 release. Merge instead; never rebase or force-push:
+
+```bash
+git merge --no-ff --no-commit origin/main             # catalog.json conflicts — expected
+npm run build -- --channel dev                        # resolve it by REBUILDING, as on the way up
+git add catalog.json && npm run check && git commit -m "chore: restore the dev-channel catalog after the release"
+```
+
+First check that the extra commits touch only `catalog.json` (`git diff --stat origin/main origin/dev`).
+If they touch anything else, that work was never released. Stop and say so; don't fold it in silently.
+
+**If the release PR's `cla` check never reports** (the CLA run shows "Startup failure"), the workflow
+is fine: GitHub's `pull_request_target` policy is missing or has changed. See §10, Licensing. Don't
+merge past the required check; fix the policy.
+
 Version the **catalog repo**, not the apps — each app carries its own version in its own manifest,
 and the platform never reads a version from this repo. Notes should say what changed for a masjid
 (new or delisted apps, channel behaviour) and what changed for an app author (contract changes),
@@ -621,7 +638,11 @@ path it never saw. (APPS-022, APPS-023)
   and contributions to it are governed by a **Contributor License Agreement** (`CLA.md`, enforced by
   `.github/workflows/cla.yml`): AGPL-3.0 inbound plus a grant letting OpenMasjid-Solutions also offer
   commercial/dual licenses. The public tree stays AGPL-3.0; contributors keep their copyright. See
-  `CONTRIBUTING.md`. **Hard rule for all future code in this repo:** every new file starts with the
+  `CONTRIBUTING.md`. The CLA bot runs on `pull_request_target`, which GitHub has blocked on public
+  repositories by default since 2 December 2026. It works only because a **repository Actions policy**
+  allows that event for `.github/workflows/cla.yml` alone (`gh api repos/<owner>/<repo>/actions/policies`).
+  Without the policy, `cla`, a required check on `main`, never reports and nothing merges. The
+  `cla.yml` header explains why the policy is safe. **Hard rule for all future code in this repo:** every new file starts with the
   SPDX header in its comment syntax — `// SPDX-License-Identifier: AGPL-3.0-only` (js/mjs/ts),
   `# …` (yml/yaml/sh/Dockerfile), `<!-- … -->` (md/html) — plus `Copyright (C) 2026
   OpenMasjid-Solutions`; never strip a header or add AGPL-incompatible code.

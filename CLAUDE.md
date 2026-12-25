@@ -437,13 +437,13 @@ and state plainly whether `catalog.json` itself moved — often it doesn't, whic
   a reviewed list of 28 service keys: `ALLOWED_SERVICE_KEYS` in `scripts/validate-compose.mjs`. Any other
   key is refused, so `container_name`, `x-*`, `privileged`, `network_mode`, `cap_add`, `devices`, `gpus`, `use_api_socket`,
   `provider`, `post_start`, `extends` and the rest simply won't install. Also refused:
-  - `security_opt` other than `no-new-privileges:true`; `deploy` other than `resources.limits` /
-    `resources.reservations` without `devices`;
+  - `security_opt` other than `no-new-privileges:true`; `deploy` other than `cpus`, `memory` and
+    `pids` under `resources.limits` / `resources.reservations`;
   - **any absolute host path** in a mount, a secret/config `file:` or an `env_file`, plus `~`, `..`
     and the Docker socket. A folder inside the app folder (`./data`) only warns;
   - a long-form mount `type` other than `bind`, `volume` or `tmpfs`;
-  - a volume `driver` other than `local`, and **all** volume `driver_opts`;
-  - an external or renamed volume or network, and the `host`/`none`/`macvlan`/`ipvlan` drivers;
+  - a volume `driver` other than `local`, a network `driver` other than `bridge`, and **all** `driver_opts`;
+  - an external or renamed volume or network; a file with no services;
   - a variable (`${VAR}` **or** `$VAR`) in `image`, a volume, a network, a secret/config `file:`,
     `env_file`, `user`, `security_opt` or a label's **name** (label values may use them); top-level `include:`.
 

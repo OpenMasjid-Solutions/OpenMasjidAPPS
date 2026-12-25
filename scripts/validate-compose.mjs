@@ -69,6 +69,14 @@ function classifyVolumeSource(src) {
   return p.includes('/') || p.startsWith('.') ? 'relative' : 'named';
 }
 
+// Names every part of `v` that is not one of `keys`. A scalar or a list where a map
+// belongs is wrong as a whole, so `at` itself is named.
+function extraKeys(v, keys, at) {
+  if (v == null) return [];
+  if (typeof v !== 'object' || Array.isArray(v)) return [at];
+  return Object.keys(v).filter((k) => !keys.includes(k)).map((k) => `${at}.${k}`);
+}
+
 // Compose takes a scalar or a list for several keys; a check must not depend on which. (APPS-012)
 const toList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 
@@ -113,10 +121,9 @@ function checkVolumeEntry(v, errors, warnings, where) {
   } else if (v && typeof v === 'object') {
     // `type: image` mounts a second image nobody pinned or reviewed; npipe and cluster
     // have no use here. No type at all is fine: the source is still checked below.
-    if (v.type != null && !['bind', 'volume', 'tmpfs'].includes(v.type)) {
+    if (v.type !== undefined && !['bind', 'volume', 'tmpfs'].includes(v.type)) {
       errors.add(`${where}: volume type "${v.type}" is not allowed — use bind, volume or tmpfs`);
     }
-    if (v.type === 'tmpfs') return;
     source = v.source;
     if (!source) return;
   } else {
@@ -178,15 +185,16 @@ const UNSAFE_INTERP_KEYS = [
   'security_opt', 'group_add', 'volumes_from', 'user', 'image',
 ];
 // `$VAR` counts as well as `${VAR}`: Compose resolves both. `$$` is its escape for a
-// literal dollar. Looks inside lists and maps, so `env_file: [{path: $P}]` is seen.
+// literal dollar. Looks inside lists and maps, keys included, so `env_file: [{path: $P}]`
+// is seen.
 function hasInterp(v, seen = new Set()) {
   if (typeof v === 'string') return /\$(\{|[A-Za-z_])/.test(v.replace(/\$\$/g, ''));
   if (v == null || typeof v !== 'object' || seen.has(v)) return false;
   seen.add(v);
-  return Object.values(v).some((x) => hasInterp(x, seen));
+  return Object.entries(v).flat().some((x) => hasInterp(x, seen));
 }
 function interpProblems(doc, errors) {
-  const services = doc && typeof doc.services === 'object' && !Array.isArray(doc.services) ? doc.services : {};
+  const services = doc.services && typeof doc.services === 'object' && !Array.isArray(doc.services) ? doc.services : {};
   for (const [name, svcRaw] of Object.entries(services)) {
     const svc = svcRaw && typeof svcRaw === 'object' && !Array.isArray(svcRaw) ? svcRaw : {};
     for (const key of UNSAFE_INTERP_KEYS) {
@@ -206,8 +214,7 @@ function interpProblems(doc, errors) {
     const vols = toList(svc.volumes);
     for (const entry of vols) {
       const shown = typeof entry === 'string' ? entry : entry && typeof entry === 'object' ? String(entry.source ?? '') : '';
-      const interp = typeof entry === 'string' ? hasInterp(entry) : entry && typeof entry === 'object' ? hasInterp([entry.type, entry.source, entry.target]) : false;
-      if (interp) {
+      if (hasInterp(entry)) {
         errors.add(
           'service "' + name + '": a volume is assembled at install time with a variable ("' +
             shown + '") — it could resolve to any host path',
@@ -218,7 +225,7 @@ function interpProblems(doc, errors) {
   // A top-level volume or network that names or adopts something at install time
   // escapes the "a listed app owns its storage" rule the same way.
   for (const section of ['volumes', 'networks']) {
-    const block = doc && typeof doc[section] === 'object' && !Array.isArray(doc[section]) ? doc[section] : {};
+    const block = doc[section] && typeof doc[section] === 'object' && !Array.isArray(doc[section]) ? doc[section] : {};
     for (const [name, defRaw] of Object.entries(block)) {
       const def = defRaw && typeof defRaw === 'object' && !Array.isArray(defRaw) ? defRaw : {};
       // driver_opts is where a local-driver bind mount actually names its host path
@@ -306,6 +313,8 @@ export function validateCompose(text) {
   if (doc.include !== undefined) errors.add('top-level "include" merges config the safety check cannot see');
 
   const services = doc.services && typeof doc.services === 'object' ? doc.services : {};
+  // The platform refuses to install a file with nothing to run.
+  if (!Object.keys(services).length) errors.add('docker-compose.yml defines no services, so there is nothing to run');
   for (const [name, svc] of Object.entries(services)) {
     if (!svc || typeof svc !== 'object') continue;
     const where = `service "${name}"`;
@@ -334,18 +343,15 @@ export function validateCompose(text) {
       }
     }
 
-    // deploy is allowed for CPU/memory limits alone; reservations can also ask for devices.
-    if (svc.deploy != null) {
-      const deploy = typeof svc.deploy === 'object' ? svc.deploy : { [String(svc.deploy)]: null };
-      const resources = deploy.resources && typeof deploy.resources === 'object' ? deploy.resources : {};
-      const extra = [
-        ...Object.keys(deploy).filter((k) => k !== 'resources'),
-        ...Object.keys(resources).filter((k) => k !== 'limits' && k !== 'reservations').map((k) => `resources.${k}`),
-        ...['limits', 'reservations'].filter((k) => resources[k]?.devices !== undefined).map((k) => `resources.${k}.devices`),
-      ];
-      for (const k of extra) {
-        errors.add(`${where}: deploy.${k} is not allowed — only resources.limits and resources.reservations, without devices`);
-      }
+    // deploy is allowed for plain limits alone; reservations can also ask for devices, and
+    // `generic_resources` is a second way to ask.
+    const resources = svc.deploy?.resources;
+    for (const k of [
+      ...extraKeys(svc.deploy, ['resources'], 'deploy'),
+      ...extraKeys(resources, ['limits', 'reservations'], 'deploy.resources'),
+      ...['limits', 'reservations'].flatMap((r) => extraKeys(resources?.[r], ['cpus', 'memory', 'pids'], `deploy.resources.${r}`)),
+    ]) {
+      errors.add(`${where}: ${k} is not allowed — deploy may only set cpus, memory and pids under resources.limits and resources.reservations`);
     }
 
     for (const v of toList(svc.volumes)) checkVolumeEntry(v, errors, warnings, where);
@@ -399,9 +405,13 @@ export function validateCompose(text) {
   for (const [name, def] of Object.entries(topNets)) {
     if (!def || typeof def !== 'object') continue; // `mynet:` with an empty body — project-scoped, fine
 
-    const driver = String(def.driver ?? '').toLowerCase();
-    if (['host', 'none', 'macvlan', 'ipvlan'].includes(driver)) {
-      errors.add(`network "${name}": driver "${driver}" bypasses network isolation`);
+    // Like volumes: the default driver with no options. A plugin, or an option such as
+    // `com.docker.network.bridge.name`, can put the app on the machine's own network.
+    if (def.driver != null && def.driver !== 'bridge') {
+      errors.add(`network "${name}": driver "${def.driver}" bypasses network isolation — use the default bridge driver`);
+    }
+    if (def.driver_opts != null) {
+      errors.add(`network "${name}": driver_opts are not allowed — they can reach the machine's own network`);
     }
 
     const isExternal = isTruthyFlag(def.external) || (!!def.external && typeof def.external === 'object');

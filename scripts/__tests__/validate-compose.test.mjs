@@ -635,7 +635,7 @@ test('allowlist: a service using every allowed key passes', () => {
     pids_limit: 100
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    deploy: {resources: {limits: {cpus: "1", memory: 1g}, reservations: {memory: 256m}}}
+    deploy: {resources: {limits: {cpus: "1", memory: 1g, pids: 100}, reservations: {memory: 256m}}}
 volumes: {data: {driver: local}}
 networks: {internal: {driver: bridge}}
 `;
@@ -652,7 +652,12 @@ for (const [name, deploy, needle] of [
   ['limited devices', '{resources: {limits: {devices: [x]}}}', 'resources.limits.devices'],
   ['another deploy key', '{mode: global}', 'deploy.mode'],
   ['another resources key', '{resources: {other: {}}}', 'deploy.resources.other'],
-  ['a variable', '$D', 'deploy.$D'],
+  ['a variable', '$D', 'deploy is not allowed'],
+  ['a list', '[]', 'deploy is not allowed'],
+  ['variable resources', '{resources: $R}', 'deploy.resources is not allowed'],
+  ['variable limits', '{resources: {limits: $L}}', 'deploy.resources.limits is not allowed'],
+  ['listed limits', '{resources: {limits: [devices]}}', 'deploy.resources.limits is not allowed'],
+  ['generic resources', '{resources: {reservations: {generic_resources: [{discrete_resource_spec: {kind: gpu, value: 1}}]}}}', 'resources.reservations.generic_resources'],
 ]) {
   test(`deploy with ${name} is refused`, () => rejects(svc(`    deploy: ${deploy}\n`), needle));
 }
@@ -668,7 +673,9 @@ for (const key of ['privileged', 'network_mode', 'pid', 'cap_add', 'security_opt
 }
 test('interpolation: a variable in a long-form env_file path is refused', () =>
   rejects(svc('    env_file: [{path: "${P:-/etc/shadow}"}]\n'), '"env_file" is chosen at install time'));
-for (const entry of ['"$X:/x"', '{type: bind, source: $X, target: /x}', '{type: "${T:-bind}", source: data, target: /x}', '{type: volume, source: data, target: $X}']) {
+for (const entry of ['"$X:/x"', '{type: bind, source: $X, target: /x}', '{type: "${T:-bind}", source: data, target: /x}', '{type: volume, source: data, target: $X}',
+  '{type: volume, source: data, target: /x, read_only: $R}', '{type: volume, source: data, target: /x, volume: {subpath: "${S}"}}',
+  '{type: bind, source: ./data, target: /x, bind: {propagation: $P}}', '{"$K": data, target: /x}']) {
   test(`interpolation: volume ${entry} is refused`, () =>
     rejects(svc(`    volumes: [${entry}]\n`), 'a volume is assembled at install time'));
 }
@@ -723,9 +730,11 @@ test('host path: env_file in the home folder is refused', () =>
   rejects(svc('    env_file: "~/.x"\n'), 'env_file reads outside'));
 
 // Networks.
-for (const driver of ['macvlan', 'ipvlan']) {
+for (const driver of ['macvlan', 'ipvlan', 'overlay', 'evil/plugin']) {
   test(`networks: ${driver} is refused`, () => rejects(withNetwork(`{driver: ${driver}}`), 'bypasses network isolation'));
 }
+test('networks: driver_opts are refused', () =>
+  rejects(withNetwork('{driver_opts: {com.docker.network.bridge.name: docker0}}'), 'driver_opts are not allowed'));
 // Already refused before the sweep (the platform let these through); kept so it stays so.
 for (const def of ['{external: true, name: host}', '{name: host}']) {
   test(`networks: ${def} is refused`, () => rejects(withNetwork(def), 'pre-existing docker network'));
@@ -760,6 +769,14 @@ for (const type of ['image', 'npipe', 'cluster', 'something-new']) {
   test(`volumes: long-form type ${type} is refused`, () =>
     rejects(svc(`    volumes: [{type: ${type}, source: data, target: /x}]\n`), `volume type "${type}" is not allowed`));
 }
+test('volumes: a long-form type left blank is refused', () =>
+  rejects(svc('    volumes: [{type: , source: data, target: /x}]\n'), 'volume type "null" is not allowed'));
+test('volumes: a tmpfs mount cannot carry a host path', () =>
+  rejects(svc('    volumes: [{type: tmpfs, source: /etc, target: /x}]\n'), 'sensitive host path'));
+for (const text of ['', 'just text\n', '[]\n', 'services:\n', 'services: {}\n', 'volumes: {data: }\n']) {
+  test(`a file with no services is refused: ${JSON.stringify(text)}`, () => rejects(text, 'defines no services'));
+}
+test('a blank top-level volumes: or networks: is not an error', () => clean(`${svc('')}volumes:\nnetworks:\n`));
 test('volumes: long-form volume, tmpfs, in-folder bind and no type are accepted', () => {
   for (const v of ['{type: volume, source: data, target: /x}', '{type: tmpfs, target: /x}', '{type: bind, source: ./data, target: /x}', '{source: data, target: /x}']) {
     clean(svc(`    volumes: [${v}]\n`));

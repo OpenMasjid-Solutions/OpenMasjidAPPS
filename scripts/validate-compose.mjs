@@ -25,7 +25,7 @@ import { parse } from 'yaml';
 // privileged all went through with no error. Kept identical to OpenMasjidOS
 // apps/compose-validate.ts: add a key in both repos or in neither.
 export const ALLOWED_SERVICE_KEYS = new Set([
-  'image', 'container_name', 'restart', 'ports', 'expose', 'environment', 'env_file',
+  'image', 'restart', 'ports', 'expose', 'environment', 'env_file',
   'volumes', 'networks', 'depends_on', 'healthcheck', 'command', 'entrypoint',
   'working_dir', 'user', 'labels', 'logging', 'stop_grace_period', 'stop_signal', 'init',
   'read_only', 'tmpfs', 'shm_size', 'mem_limit', 'cpus', 'pids_limit', 'cap_drop',
@@ -35,6 +35,7 @@ export const ALLOWED_SERVICE_KEYS = new Set([
 // Why a refused key is refused, for the ones an app author is most likely to try.
 // Messages only: a key missing from here is refused just the same.
 const REFUSED_KEY_REASONS = {
+  container_name: "could take a platform container's name",
   privileged: 'full host access',
   network_mode: "can join the host's or another app's network",
   pid: "host/other-container namespace",
@@ -110,6 +111,11 @@ function checkVolumeEntry(v, errors, warnings, where) {
     if (parts.length === 1) return; // anonymous volume — fine
     source = parts[0];
   } else if (v && typeof v === 'object') {
+    // `type: image` mounts a second image nobody pinned or reviewed; npipe and cluster
+    // have no use here. No type at all is fine: the source is still checked below.
+    if (v.type != null && !['bind', 'volume', 'tmpfs'].includes(v.type)) {
+      errors.add(`${where}: volume type "${v.type}" is not allowed — use bind, volume or tmpfs`);
+    }
     if (v.type === 'tmpfs') return;
     source = v.source;
     if (!source) return;
@@ -450,6 +456,8 @@ export function validateCompose(text) {
         ? Object.keys(labels)
         : [];
     for (const k of keys) {
+      // Values may use settings; a name may not, or it could resolve to a reserved one.
+      if (hasInterp(k)) errors.add(`${where}: the label name "${k}" is chosen at install time with a variable`);
       if (RESERVED_LABEL.test(k)) {
         errors.add(`${where}: sets the platform-internal label "${k}" — these are reserved for OpenMasjidOS`);
       }

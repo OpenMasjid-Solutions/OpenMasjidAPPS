@@ -580,7 +580,7 @@ const withNetwork = (def) => `${svc('    networks: [n]\n')}networks:\n  n: ${def
 
 test('allowlist: this is the agreed list — change it here and in OpenMasjidOS together', () => {
   assert.deepEqual([...ALLOWED_SERVICE_KEYS].sort(), [
-    'cap_drop', 'command', 'container_name', 'cpus', 'depends_on', 'deploy', 'entrypoint',
+    'cap_drop', 'command', 'cpus', 'depends_on', 'deploy', 'entrypoint',
     'env_file', 'environment', 'expose', 'healthcheck', 'image', 'init', 'labels', 'logging',
     'mem_limit', 'networks', 'pids_limit', 'ports', 'read_only', 'restart', 'security_opt',
     'shm_size', 'stop_grace_period', 'stop_signal', 'tmpfs', 'user', 'volumes', 'working_dir',
@@ -596,6 +596,8 @@ for (const [key, body] of Object.entries({
   gpus: 'gpus: all',
   network_mode: 'network_mode: "service:other"',
   label_file: 'label_file: ./labels',
+  container_name: 'container_name: openmasjid-core',
+  'x-anything': 'x-anything: {a: 1}',
   some_future_compose_key: 'some_future_compose_key: true',
 })) {
   test(`allowlist: ${key} is refused`, () => rejects(svc(`    ${body}\n`), `"${key}" is not a setting`));
@@ -607,7 +609,6 @@ test('allowlist: a service using every allowed key passes', () => {
   const text = `services:
   app:
     image: ghcr.io/o/r:1.0.0@sha256:${D}
-    container_name: my-app
     restart: unless-stopped
     ports: ["8080:80"]
     expose: ["80"]
@@ -738,4 +739,29 @@ test('an anchor that contains itself does not hang the build', () => {
     validateCompose('x: &a [*a, *a, *a]\\nservices:\\n  a:\\n    env_file: &b [*b, *b]\\n    security_opt: &c [*c]\\n');`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { timeout: 10_000, encoding: 'utf8' });
   assert.equal(r.status, 0, r.error?.message ?? r.stderr);
+});
+
+// Label names, and long-form mount types.
+for (const labels of ['{"${K:-com.openmasjid.x}": "1"}', '{"$K": "1"}', '["${K:-com.openmasjid.x}=1"]', '["$K=1"]', '["my.$K"]']) {
+  test(`labels: a variable in the name is refused: ${labels}`, () => {
+    rejects(svc(`    labels: ${labels}\n`), 'service "app": the label name');
+    for (const section of ['volumes', 'networks', 'secrets', 'configs']) {
+      rejects(`${svc('')}${section}:\n  d: {labels: ${labels}}\n`, `${section.slice(0, -1)} "d": the label name`);
+    }
+  });
+}
+test('labels: variables in values, and $$ in a name, are allowed', () => {
+  for (const labels of ['{my.site: "${SITE}"}', '["my.site=$SITE"]', '["my.site=a=${SITE}"]', '{"my.$$SITE": "1"}', '["my.$$SITE=1"]']) {
+    clean(svc(`    labels: ${labels}\n`));
+    clean(`${svc('')}volumes:\n  d: {labels: ${labels}}\n`);
+  }
+});
+for (const type of ['image', 'npipe', 'cluster', 'something-new']) {
+  test(`volumes: long-form type ${type} is refused`, () =>
+    rejects(svc(`    volumes: [{type: ${type}, source: data, target: /x}]\n`), `volume type "${type}" is not allowed`));
+}
+test('volumes: long-form volume, tmpfs, in-folder bind and no type are accepted', () => {
+  for (const v of ['{type: volume, source: data, target: /x}', '{type: tmpfs, target: /x}', '{type: bind, source: ./data, target: /x}', '{source: data, target: /x}']) {
+    clean(svc(`    volumes: [${v}]\n`));
+  }
 });

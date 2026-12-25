@@ -434,17 +434,18 @@ and state plainly whether `catalog.json` itself moved — often it doesn't, whic
 - **Reference settings as `${KEY}`** and pass them in via an `environment:` block.
 - **Use named volumes** for any persistence (portable + clean).
 - **Least privilege, by allowlist.** Both the catalog build AND the platform (at install) accept only
-  a reviewed list of service keys: `ALLOWED_SERVICE_KEYS` in `scripts/validate-compose.mjs`. Any other
-  key is refused, so `privileged`, `network_mode`, `cap_add`, `devices`, `gpus`, `use_api_socket`,
+  a reviewed list of 28 service keys: `ALLOWED_SERVICE_KEYS` in `scripts/validate-compose.mjs`. Any other
+  key is refused, so `container_name`, `x-*`, `privileged`, `network_mode`, `cap_add`, `devices`, `gpus`, `use_api_socket`,
   `provider`, `post_start`, `extends` and the rest simply won't install. Also refused:
   - `security_opt` other than `no-new-privileges:true`; `deploy` other than `resources.limits` /
     `resources.reservations` without `devices`;
   - **any absolute host path** in a mount, a secret/config `file:` or an `env_file`, plus `~`, `..`
     and the Docker socket. A folder inside the app folder (`./data`) only warns;
+  - a long-form mount `type` other than `bind`, `volume` or `tmpfs`;
   - a volume `driver` other than `local`, and **all** volume `driver_opts`;
   - an external or renamed volume or network, and the `host`/`none`/`macvlan`/`ipvlan` drivers;
   - a variable (`${VAR}` **or** `$VAR`) in `image`, a volume, a network, a secret/config `file:`,
-    `env_file`, `user` or `security_opt`; top-level `include:`.
+    `env_file`, `user`, `security_opt` or a label's **name** (label values may use them); top-level `include:`.
 
   Use **named volumes** for data and pass settings via `environment:` — that's all a masjid app needs.
 - **No discovery labels** (`com.docker.compose.project` / `com.openmasjid.*` are platform-internal).
@@ -627,7 +628,7 @@ path it never saw. (APPS-022, APPS-023)
 
 **Service keys are an allowlist, never a denylist.** Until the 2026-12 sweep this file listed known-bad
 keys, so `use_api_socket`, `provider`, `gpus` and privileged `post_start` hooks passed with no error.
-`ALLOWED_SERVICE_KEYS` must be identical to the platform's list: add a key in both repos or in neither.
+`ALLOWED_SERVICE_KEYS` must be identical to the platform's `SAFE_SERVICE_KEYS`: add a key in both repos or in neither.
 
 **Supply-chain hardening (app authors — full version in `docs/BUILDING_AN_APP.md` §2b):**
 - **Digest-pin the image** with `@sha256:…` in the compose — pinning the tag alone is not enough,

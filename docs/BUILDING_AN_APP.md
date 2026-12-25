@@ -122,9 +122,9 @@ auto-published `catalog.json`. These rules keep that supply chain safe. The cata
 
 4. **Least-privilege compose (no exceptions).** Services may use only an allowlist of keys
    (`ALLOWED_SERVICE_KEYS` in [`validate-compose.mjs`](../scripts/validate-compose.mjs)); anything else,
-   such as `privileged`, `network_mode`, `devices` or `cap_add`, is refused. So are absolute host paths,
+   such as `container_name`, `privileged`, `network_mode` or `devices`, is refused. So are absolute host paths,
    volume `driver_opts`, `security_opt` other than `no-new-privileges:true`, host ports below 1024, and
-   variables in `image:` or `volumes:`. The full list is in [`CLAUDE.md` §4C](../CLAUDE.md). Use **named
+   variables in `image:`, `volumes:` or a label's name. The full list is in [`CLAUDE.md` §4C](../CLAUDE.md). Use **named
    volumes** + `environment:` instead (see §4).
 
 5. **HTTPS is required ONLY if your app uses Stripe.** Stripe's in-person M2 reader (Stripe Terminal

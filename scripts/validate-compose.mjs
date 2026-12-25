@@ -6,39 +6,70 @@
  * The catalog VOUCHES for every app it lists: the platform installs whatever
  * compose ends up in catalog.json. A compromised or careless app repo must not be
  * able to put an over-privileged stack in front of every OpenMasjidOS user, so we
- * reject dangerous composes at build time. This mirrors the platform's install-
+ * reject dangerous composes at build time. Same rules as the platform's install-
  * time risk check (OpenMasjidOS apps/compose-validate.ts) so that
  * "passes the catalog build" === "installs on the platform".
  *
  * validateCompose(text) -> { errors: string[], warnings: string[] }
  *   errors   → the build must FAIL (a dangerous, host-reaching directive).
- *   warnings → surfaced but non-fatal (e.g. a plain bind mount of a host path).
+ *   warnings → surfaced but non-fatal (a bind mount of a folder inside the app folder).
  *
  * It parses the YAML for structured checks and also scans the raw text, so it
  * still catches the worst directives even if the document fails to parse.
  */
 import { parse } from 'yaml';
 
-// Absolute host paths that must never be bind-mounted into an app container.
-const SENSITIVE_ROOTS = [
-  '/etc', '/root', '/var', '/proc', '/sys', '/boot', '/dev', '/home',
-  '/usr', '/bin', '/sbin', '/lib', '/lib64', '/run', '/srv', '/opt', '/mnt', '/media',
-];
+// THE ALLOWLIST. A service may use these keys and nothing else. It replaced a list of
+// known-bad keys, which passed every escape hatch nobody had thought of yet:
+// `use_api_socket`, `provider`, `gpus`, `runtime`, and `post_start` hooks that run
+// privileged all went through with no error. Kept identical to OpenMasjidOS
+// apps/compose-validate.ts: add a key in both repos or in neither.
+export const ALLOWED_SERVICE_KEYS = new Set([
+  'image', 'container_name', 'restart', 'ports', 'expose', 'environment', 'env_file',
+  'volumes', 'networks', 'depends_on', 'healthcheck', 'command', 'entrypoint',
+  'working_dir', 'user', 'labels', 'logging', 'stop_grace_period', 'stop_signal', 'init',
+  'read_only', 'tmpfs', 'shm_size', 'mem_limit', 'cpus', 'pids_limit', 'cap_drop',
+  'security_opt', 'deploy',
+]);
 
+// Why a refused key is refused, for the ones an app author is most likely to try.
+// Messages only: a key missing from here is refused just the same.
+const REFUSED_KEY_REASONS = {
+  privileged: 'full host access',
+  network_mode: "can join the host's or another app's network",
+  pid: "host/other-container namespace",
+  ipc: "host/other-container namespace",
+  userns_mode: 'host namespace',
+  cgroup: 'host namespace',
+  uts: 'host namespace',
+  cgroup_parent: "escapes the platform's cgroup limits",
+  cap_add: 'extra kernel capabilities',
+  devices: 'host device passthrough',
+  device_cgroup_rules: 'host device access',
+  gpus: 'host device passthrough',
+  group_add: 'can join a privileged group (root/docker)',
+  volumes_from: "copies another container's mounts, which can include the Docker socket",
+  use_api_socket: 'hands the container the Docker socket',
+  provider: 'runs a program on the host',
+  post_start: 'hooks can run privileged',
+  pre_stop: 'hooks can run privileged',
+  build: 'apps must reference a pre-built, published image, not build on the host',
+  extends: 'merges config the safety check cannot see',
+};
+
+// Returns 'named' | 'sock' | 'escape' | 'sensitive' | 'relative'.
+// EVERY absolute path is refused, so spellings such as `//etc` and `/./etc`, which used
+// to slip past a list of sensitive roots, need no normalising to be caught.
 function classifyVolumeSource(src) {
-  // Returns 'named' | 'sock' | 'escape' | 'sensitive' | 'host' (other absolute/path bind).
   const p = String(src).trim();
   if (p.includes('docker.sock')) return 'sock';
-  const pathy = p.includes('/') || p.startsWith('.') || p.startsWith('~') || /^[A-Za-z]:[\\/]/.test(p);
-  if (!pathy) return 'named';
   if (p.includes('..')) return 'escape';
-  if (p === '/' || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('~')) return 'sensitive';
-  if (p.startsWith('/')) {
-    if (SENSITIVE_ROOTS.some((r) => p === r || p.startsWith(r + '/'))) return 'sensitive';
-    return 'host'; // some other absolute host bind — discouraged, not fatal
-  }
-  return 'host'; // relative bind (./data) — discouraged, not fatal
+  if (p.startsWith('/') || p.startsWith('~') || /^[A-Za-z]:[\\/]/.test(p)) return 'sensitive';
+  return p.includes('/') || p.startsWith('.') ? 'relative' : 'named';
 }
+
+// Compose takes a scalar or a list for several keys; a check must not depend on which. (APPS-012)
+const toList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 
 // Docker Compose coerces true/yes/on/1/y (and the number 1) to boolean true, so
 // a strict `=== true` check missed `privileged: yes|on|1|"true"`.
@@ -50,9 +81,13 @@ function isTruthyFlag(v) {
 }
 
 // A file-based secret/config (`file:`) is bind-mounted from the host, so treat
-// its source like a bind mount: socket/escape/sensitive host paths are fatal.
+// its source like a bind mount: socket/escape/absolute host paths are fatal.
 function checkFileSource(name, file, errors, section) {
   if (typeof file !== 'string' || !file) return;
+  if (hasInterp(file)) {
+    errors.add(`${section} "${name}": "file" is chosen at install time with a variable ("${file}") — it could resolve to any host path`);
+    return;
+  }
   switch (classifyVolumeSource(file)) {
     case 'sock':
       errors.add(`${section} "${name}": file source is the Docker socket ("${file}")`);
@@ -91,7 +126,7 @@ function checkVolumeEntry(v, errors, warnings, where) {
     case 'sensitive':
       errors.add(`${where}: bind-mounts a sensitive host path ("${source}")`);
       break;
-    case 'host':
+    case 'relative':
       warnings.add(`${where}: bind-mounts a host path ("${source}") — prefer a named volume`);
       break;
     default:
@@ -105,12 +140,16 @@ function checkVolumeEntry(v, errors, warnings, where) {
 // never starts a line. The `yaml` package parses with YAML-1.2 core-schema
 // semantics, where merging is OFF by default, so "<<" survives as a LITERAL KEY in
 // the parsed tree. Walking for that key catches every spelling at once.
-function findsMergeKey(node, depth = 0) {
-  if (depth > 100 || node == null || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some((v) => findsMergeKey(v, depth + 1));
+//
+// Each node is visited once. An anchor may contain itself (`x: &a [*a, *a]`), and a
+// depth limit alone made that 2^100 visits: one app repo could hang the whole build.
+function findsMergeKey(node, seen = new Set()) {
+  if (node == null || typeof node !== 'object' || seen.has(node)) return false;
+  seen.add(node);
+  if (Array.isArray(node)) return node.some((v) => findsMergeKey(v, seen));
   for (const [k, v] of Object.entries(node)) {
     if (k === '<<') return true;
-    if (findsMergeKey(v, depth + 1)) return true;
+    if (findsMergeKey(v, seen)) return true;
   }
   return false;
 }
@@ -119,8 +158,8 @@ function findsMergeKey(node, depth = 0) {
 // catalog has just promised a masjid it does not do. Compose interpolates these from
 // the .env the platform writes, so `privileged: ${HW:-true}` resolves to
 // `privileged: true` on the masjid's host while this validator sees only the literal
-// string "${HW:-true}" — which isTruthyFlag() correctly calls falsy, and
-// classifyVolumeSource() reads as a harmless named volume. Verified with
+// string "${HW:-true}", and classifyVolumeSource() reads "$DIR" as a harmless named
+// volume. So this runs before any of the path checks. Verified with
 // `docker compose config`: the resolved stack really does get privileged: true,
 // network_mode: host and a bind of "/".
 //
@@ -130,9 +169,16 @@ function findsMergeKey(node, depth = 0) {
 const UNSAFE_INTERP_KEYS = [
   'privileged', 'network_mode', 'pid', 'ipc', 'userns_mode', 'cgroup', 'uts',
   'cgroup_parent', 'env_file', 'cap_add', 'devices', 'device_cgroup_rules',
-  'security_opt', 'group_add', 'volumes_from', 'user',
+  'security_opt', 'group_add', 'volumes_from', 'user', 'image',
 ];
-const hasInterp = (v) => typeof v === 'string' && v.includes('${');
+// `$VAR` counts as well as `${VAR}`: Compose resolves both. `$$` is its escape for a
+// literal dollar. Looks inside lists and maps, so `env_file: [{path: $P}]` is seen.
+function hasInterp(v, seen = new Set()) {
+  if (typeof v === 'string') return /\$(\{|[A-Za-z_])/.test(v.replace(/\$\$/g, ''));
+  if (v == null || typeof v !== 'object' || seen.has(v)) return false;
+  seen.add(v);
+  return Object.values(v).some((x) => hasInterp(x, seen));
+}
 function interpProblems(doc, errors) {
   const services = doc && typeof doc.services === 'object' && !Array.isArray(doc.services) ? doc.services : {};
   for (const [name, svcRaw] of Object.entries(services)) {
@@ -140,10 +186,9 @@ function interpProblems(doc, errors) {
     for (const key of UNSAFE_INTERP_KEYS) {
       const v = svc[key];
       if (v == null) continue;
-      const values = Array.isArray(v) ? v : [v];
-      if (values.some(hasInterp)) {
+      if (hasInterp(v)) {
         errors.add(
-          'service "' + name + '": "' + key + '" is chosen at install time with ${...} — ' +
+          'service "' + name + '": "' + key + '" is chosen at install time with a variable — ' +
             'the catalog cannot vouch for a value it never sees. Write the literal you mean.',
         );
       }
@@ -152,13 +197,13 @@ function interpProblems(doc, errors) {
     // splitting "${DATA_DIR:-/}:/hostdata" on ":" does not even recover the source,
     // because the default value contains one. So any interpolation anywhere in a
     // volumes entry is refused, and the whole entry is quoted back.
-    const vols = Array.isArray(svc.volumes) ? svc.volumes : [];
+    const vols = toList(svc.volumes);
     for (const entry of vols) {
       const shown = typeof entry === 'string' ? entry : entry && typeof entry === 'object' ? String(entry.source ?? '') : '';
-      const interp = typeof entry === 'string' ? hasInterp(entry) : entry && typeof entry === 'object' ? hasInterp(entry.source) : false;
+      const interp = typeof entry === 'string' ? hasInterp(entry) : entry && typeof entry === 'object' ? hasInterp([entry.type, entry.source, entry.target]) : false;
       if (interp) {
         errors.add(
-          'service "' + name + '": a volume is assembled at install time with ${...} ("' +
+          'service "' + name + '": a volume is assembled at install time with a variable ("' +
             shown + '") — it could resolve to any host path',
         );
       }
@@ -179,7 +224,7 @@ function interpProblems(doc, errors) {
         if (hasInterp(ov)) {
           errors.add(
             (section === 'volumes' ? 'volume "' : 'network "') + name + '": driver_opts."' + ok +
-              '" is chosen at install time with ${...} — it could resolve to any host path',
+              '" is chosen at install time with a variable — it could resolve to any host path',
           );
         }
       }
@@ -187,7 +232,7 @@ function interpProblems(doc, errors) {
         if (hasInterp(def[key])) {
           errors.add(
             (section === 'volumes' ? 'volume "' : 'network "') + name + '": "' + key +
-              '" is chosen at install time with ${...}',
+              '" is chosen at install time with a variable',
           );
         }
       }
@@ -258,84 +303,60 @@ export function validateCompose(text) {
   for (const [name, svc] of Object.entries(services)) {
     if (!svc || typeof svc !== 'object') continue;
     const where = `service "${name}"`;
-    const str = (v) => (v == null ? '' : String(v));
 
-    if (isTruthyFlag(svc.privileged)) errors.add(`${where}: privileged (full host access)`);
-
-    // volumes_from copies another container's mounts — it can inherit the core's
-    // Docker socket + data dir. No listed app needs it.
-    if (svc.volumes_from && (!Array.isArray(svc.volumes_from) || svc.volumes_from.length)) {
-      errors.add(`${where}: volumes_from copies another container's mounts (can inherit the Docker socket + data dir)`);
+    for (const key of Object.keys(svc)) {
+      if (ALLOWED_SERVICE_KEYS.has(key)) continue;
+      const why = Object.hasOwn(REFUSED_KEY_REASONS, key) ? ` (${REFUSED_KEY_REASONS[key]})` : '';
+      errors.add(`${where}: "${key}" is not a setting a listed app may use${why}`);
     }
 
     // env_file is read relative to the compose file's folder; an absolute path or
     // one containing ".." escapes the app folder and can read other apps'/the
     // platform's secrets into this container's environment.
-    for (const ef of Array.isArray(svc.env_file) ? svc.env_file : svc.env_file != null ? [svc.env_file] : []) {
+    for (const ef of toList(svc.env_file)) {
       const p = typeof ef === 'string' ? ef : ef && typeof ef === 'object' ? String(ef.path ?? '') : '';
-      if (p && (p.trim().startsWith('/') || p.includes('..'))) {
+      if (p && ['sock', 'escape', 'sensitive'].includes(classifyVolumeSource(p))) {
         errors.add(`${where}: env_file reads outside the app folder ("${p}")`);
       }
     }
 
-    const nm = str(svc.network_mode);
-    if (nm === 'host' || nm.startsWith('container:')) errors.add(`${where}: network_mode "${nm}" (host/other-container network namespace)`);
-
-    for (const k of ['pid', 'ipc']) {
-      const v = str(svc[k]);
-      if (v === 'host' || v.startsWith('container:')) errors.add(`${where}: ${k} "${v}" (host/other-container namespace)`);
-    }
-    for (const k of ['userns_mode', 'cgroup', 'uts']) {
-      if (str(svc[k]) === 'host') errors.add(`${where}: ${k}: host`);
+    // Every other value of this key loosens the sandbox (unconfined, label:disable, a
+    // custom seccomp profile), so the one that tightens it is the only one accepted.
+    for (const opt of toList(svc.security_opt)) {
+      if (opt !== 'no-new-privileges:true') {
+        errors.add(`${where}: security_opt "${opt}" — only "no-new-privileges:true" is allowed`);
+      }
     }
 
-    // These three were gated on Array.isArray(), so a scalar value skipped the
-    // check entirely while `devices` and `volumes_from` handled both shapes. Docker
-    // Compose does reject a scalar here ("must be a array"), so it was never an
-    // exploitable bypass — but CLAUDE.md §10 requires lockstep with the platform's
-    // separate validator, and a safety check must not depend on YAML shape. (APPS-012)
-    const toList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
-
-    const capAdd = toList(svc.cap_add);
-    if (capAdd.length) errors.add(`${where}: cap_add ${JSON.stringify(capAdd)}`);
-    if (svc.devices && (!Array.isArray(svc.devices) || svc.devices.length)) errors.add(`${where}: devices (host device passthrough)`);
-    if (svc.device_cgroup_rules) errors.add(`${where}: device_cgroup_rules`);
-    if (toList(svc.security_opt).some((s) => str(s).includes('unconfined'))) {
-      errors.add(`${where}: security_opt unconfined`);
-    }
-    if (toList(svc.group_add).some((g) => ['root', 'docker', '0', 0].includes(g))) {
-      errors.add(`${where}: group_add of a privileged group (root/docker)`);
+    // deploy is allowed for CPU/memory limits alone; reservations can also ask for devices.
+    if (svc.deploy != null) {
+      const deploy = typeof svc.deploy === 'object' ? svc.deploy : { [String(svc.deploy)]: null };
+      const resources = deploy.resources && typeof deploy.resources === 'object' ? deploy.resources : {};
+      const extra = [
+        ...Object.keys(deploy).filter((k) => k !== 'resources'),
+        ...Object.keys(resources).filter((k) => k !== 'limits' && k !== 'reservations').map((k) => `resources.${k}`),
+        ...['limits', 'reservations'].filter((k) => resources[k]?.devices !== undefined).map((k) => `resources.${k}.devices`),
+      ];
+      for (const k of extra) {
+        errors.add(`${where}: deploy.${k} is not allowed — only resources.limits and resources.reservations, without devices`);
+      }
     }
 
-    // cgroup_parent places the container outside the cgroup slice the platform
-    // assigns it, escaping the memory/CPU limits that keep a Raspberry Pi alive.
-    // The validator already rejects `cgroup: host`; this is the same class. (APPS-011)
-    if (svc.cgroup_parent != null && String(svc.cgroup_parent).trim() !== '') {
-      errors.add(`${where}: cgroup_parent "${svc.cgroup_parent}" escapes the platform's cgroup limits`);
-    }
-    // Docker only permits namespaced sysctls without --privileged, so the reach is
-    // the container's own namespace: worth surfacing, not worth failing an app over.
-    if (svc.sysctls && (typeof svc.sysctls === 'object' || String(svc.sysctls).trim())) {
-      warnings.add(`${where}: sets sysctls — kernel tunables should not be needed by a masjid app`);
-    }
-    if (svc.build !== undefined) errors.add(`${where}: "build" — apps must reference a pre-built, published image, not build on the host`);
-    if (svc.extends !== undefined) errors.add(`${where}: "extends" merges config the safety check cannot see`);
-
-    if (Array.isArray(svc.volumes)) {
-      for (const v of svc.volumes) checkVolumeEntry(v, errors, warnings, where);
-    }
+    for (const v of toList(svc.volumes)) checkVolumeEntry(v, errors, warnings, where);
   }
 
-  // Top-level named volumes that are actually host binds via the local driver,
-  // or that attach to an ALREADY-EXISTING Docker volume.
+  // Top-level named volumes: only the default driver with no options, and never one
+  // that attaches to an ALREADY-EXISTING Docker volume. driver_opts can make a "named"
+  // volume a bind of any host path, an overlay, /proc, a raw disk or a network share,
+  // and there are too many spellings of that to list, so all of them are refused.
   const topVols = doc.volumes && typeof doc.volumes === 'object' ? doc.volumes : {};
   for (const [name, def] of Object.entries(topVols)) {
     if (!def || typeof def !== 'object') continue;
-    const o = def.driver_opts || {};
-    const type = String(o.type || '').toLowerCase();
-    const oo = String(o.o || '').toLowerCase();
-    if (type === 'bind' || type === 'none' || /\bbind\b/.test(oo)) {
-      errors.add(`volume "${name}": local-driver bind mount to the host (${o.device || 'device unset'})`);
+    if (def.driver_opts != null) {
+      errors.add(`volume "${name}": driver_opts are not allowed — they can turn it into a local-driver bind mount to the host`);
+    }
+    if (def.driver != null && def.driver !== 'local') {
+      errors.add(`volume "${name}": driver "${def.driver}" is not allowed — use the default local driver`);
     }
     // `external: true` uses the volume name verbatim and `name:` overrides the
     // project-scoped name, so either can attach to ANOTHER app's data without
@@ -373,7 +394,7 @@ export function validateCompose(text) {
     if (!def || typeof def !== 'object') continue; // `mynet:` with an empty body — project-scoped, fine
 
     const driver = String(def.driver ?? '').toLowerCase();
-    if (driver === 'host' || driver === 'none') {
+    if (['host', 'none', 'macvlan', 'ipvlan'].includes(driver)) {
       errors.add(`network "${name}": driver "${driver}" bypasses network isolation`);
     }
 

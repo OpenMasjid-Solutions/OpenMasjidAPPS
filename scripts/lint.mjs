@@ -13,6 +13,7 @@
  *   4. Channel hygiene (CLAUDE.md "Channels"): every stable `ref` is a release
  *      tag, and the COMMITTED catalog.json on the stable channel carries no dev
  *      refs or dev-tagged images.
+ *   5. Every compose in the COMMITTED catalog.json passes validateCompose().
  *
  * (4) is the gate that matters at merge time. The build enforces the same rule,
  * but the build needs network and only runs after a push; this runs on the pull
@@ -27,7 +28,8 @@ import { execFileSync } from 'node:child_process';
 import { join, extname, relative } from 'node:path';
 import { parse } from 'yaml';
 import { resolveChannel, isStableRef, isDevImageRef, imageTagOf, imageRefsIn, isDevVersion } from './channels.mjs';
-import { validateSource } from './registry-validate.mjs';
+import { validateSource, hostPortProblems } from './registry-validate.mjs';
+import { validateCompose } from './validate-compose.mjs';
 
 const ROOT = process.cwd();
 const SKIP_DIRS = new Set(['node_modules', '.git', '.github']);
@@ -137,6 +139,12 @@ try {
       if (a.comingSoon === true) continue; // teasers carry no version/compose by design
       if (typeof a.version !== 'string' || !a.version) fail(at, '"version" must be a non-empty string');
       if (typeof a.compose !== 'string' || !a.compose.trim()) fail(at, '"compose" must be the compose text');
+      else {
+        // The build checks what it fetches; this checks what is COMMITTED, so a
+        // hand-edited catalog.json cannot carry an unsafe compose through a PR.
+        for (const e of validateCompose(a.compose).errors) fail(at, `compose: ${e}`);
+        for (const e of hostPortProblems(a.compose)) fail(at, `compose: ${e}`);
+      }
       for (const k of ['icon']) {
         if (a[k] != null && !/^https:\/\//.test(a[k])) fail(at, `"${k}" must be an absolute https URL`);
       }

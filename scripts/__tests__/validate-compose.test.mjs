@@ -13,7 +13,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateCompose } from '../validate-compose.mjs';
+import { spawnSync } from 'node:child_process';
+import { validateCompose, ALLOWED_SERVICE_KEYS } from '../validate-compose.mjs';
 
 // --- helpers ---------------------------------------------------------------
 const rejects = (text, needle) => {
@@ -73,7 +74,8 @@ for (const spelling of ['true', 'yes', 'on', '1', '"true"', 'y']) {
     rejects(svc(`    privileged: ${spelling}\n`), 'privileged');
   });
 }
-test('privileged: false is allowed', () => clean(svc('    privileged: false\n')));
+test('privileged is refused even when false (the key is not on the allowlist)', () =>
+  rejects(svc('    privileged: false\n'), 'privileged'));
 
 test('network_mode: host is rejected', () => rejects(svc('    network_mode: host\n'), 'network_mode'));
 test('network_mode: container: is rejected', () =>
@@ -96,7 +98,8 @@ test('security_opt unconfined is rejected', () =>
 test('security_opt no-new-privileges is allowed', () =>
   clean(svc('    security_opt:\n      - no-new-privileges:true\n')));
 test('group_add docker is rejected', () => rejects(svc('    group_add:\n      - docker\n'), 'group_add'));
-test('group_add of a normal group is allowed', () => clean(svc('    group_add:\n      - staff\n')));
+test('group_add of any group is refused (the key is not on the allowlist)', () =>
+  rejects(svc('    group_add:\n      - staff\n'), 'group_add'));
 
 // --- the Docker socket ----------------------------------------------------
 test('docker.sock bind mount is rejected', () =>
@@ -251,10 +254,10 @@ test('APPS-004 an app\'s own labels are still allowed', () => {
 test('APPS-011 cgroup_parent is rejected', () =>
   rejects(svc('    cgroup_parent: /docker/evil\n'), 'cgroup_parent'));
 
-test('APPS-011 an empty cgroup_parent is not flagged', () => clean(svc('    cgroup_parent: ""\n')));
+test('APPS-011 an empty cgroup_parent is refused too', () => rejects(svc('    cgroup_parent: ""\n'), 'cgroup_parent'));
 
-test('APPS-011 sysctls warn but do not fail the build', () =>
-  warnsOnly(svc('    sysctls:\n      net.ipv4.ip_forward: 1\n'), 'sysctls'));
+test('APPS-011 sysctls are refused', () =>
+  rejects(svc('    sysctls:\n      net.ipv4.ip_forward: 1\n'), 'sysctls'));
 
 // --- non-array shapes must not skip a check (APPS-012) -------------------
 // Docker Compose v5.3.1 rejects all three of these ("must be a array"), so they
@@ -566,4 +569,173 @@ volumes:
       device: /
 `);
   assert.ok(r.errors.some((e) => /local-driver bind mount/.test(e)), JSON.stringify(r.errors));
+});
+
+// ── The shared contract with OpenMasjidOS (2026-12 sweep) ───────────────────────
+// Most of these passed this gate with no error, or with only a warning. A few (`/srv`,
+// `/mnt`, a network named `host`) were already refused here but not by the platform.
+const D = 'a'.repeat(64);
+const withVolume = (def) => `${svc('    volumes: ["data:/x"]\n')}volumes:\n  data: ${def}\n`;
+const withNetwork = (def) => `${svc('    networks: [n]\n')}networks:\n  n: ${def}\n`;
+
+test('allowlist: this is the agreed list — change it here and in OpenMasjidOS together', () => {
+  assert.deepEqual([...ALLOWED_SERVICE_KEYS].sort(), [
+    'cap_drop', 'command', 'container_name', 'cpus', 'depends_on', 'deploy', 'entrypoint',
+    'env_file', 'environment', 'expose', 'healthcheck', 'image', 'init', 'labels', 'logging',
+    'mem_limit', 'networks', 'pids_limit', 'ports', 'read_only', 'restart', 'security_opt',
+    'shm_size', 'stop_grace_period', 'stop_signal', 'tmpfs', 'user', 'volumes', 'working_dir',
+  ]);
+});
+
+for (const [key, body] of Object.entries({
+  use_api_socket: 'use_api_socket: true',
+  post_start: 'post_start: [{command: [sh], privileged: true}]',
+  pre_stop: 'pre_stop: [{command: [sh], privileged: true}]',
+  provider: 'provider: {type: evil}',
+  runtime: 'runtime: evil',
+  gpus: 'gpus: all',
+  network_mode: 'network_mode: "service:other"',
+  label_file: 'label_file: ./labels',
+  some_future_compose_key: 'some_future_compose_key: true',
+})) {
+  test(`allowlist: ${key} is refused`, () => rejects(svc(`    ${body}\n`), `"${key}" is not a setting`));
+}
+test("allowlist: network_mode cannot join another app's network", () =>
+  rejects(svc('    network_mode: omos-students_default\n'), 'network_mode'));
+
+test('allowlist: a service using every allowed key passes', () => {
+  const text = `services:
+  app:
+    image: ghcr.io/o/r:1.0.0@sha256:${D}
+    container_name: my-app
+    restart: unless-stopped
+    ports: ["8080:80"]
+    expose: ["80"]
+    environment: {A: "\${A:-}", B: $B}
+    env_file: ./app.env
+    volumes: ["data:/data"]
+    networks: [internal]
+    depends_on: [db]
+    healthcheck: {test: ["CMD", "true"]}
+    command: ["serve"]
+    entrypoint: ["/entry"]
+    working_dir: /app
+    user: "1000:1000"
+    labels: {my.role: web}
+    logging: {driver: json-file}
+    stop_grace_period: 45s
+    stop_signal: SIGTERM
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    shm_size: 64m
+    mem_limit: "\${MEM:-2g}"
+    cpus: 1
+    pids_limit: 100
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy: {resources: {limits: {cpus: "1", memory: 1g}, reservations: {memory: 256m}}}
+volumes: {data: {driver: local}}
+networks: {internal: {driver: bridge}}
+`;
+  clean(text);
+  for (const key of ALLOWED_SERVICE_KEYS) assert.ok(text.includes(`\n    ${key}: `), `${key} is not exercised`);
+});
+
+for (const opt of ['label:disable', 'seccomp=Unconfined', 'seccomp:./s.json', 'apparmor=foo', 'no-new-privileges:false']) {
+  test(`security_opt ${opt} is refused`, () => rejects(svc(`    security_opt: ["${opt}"]\n`), 'only "no-new-privileges:true"'));
+}
+
+for (const [name, deploy, needle] of [
+  ['reserved devices', '{resources: {reservations: {devices: [{capabilities: [gpu]}]}}}', 'resources.reservations.devices'],
+  ['limited devices', '{resources: {limits: {devices: [x]}}}', 'resources.limits.devices'],
+  ['another deploy key', '{mode: global}', 'deploy.mode'],
+  ['another resources key', '{resources: {other: {}}}', 'deploy.resources.other'],
+  ['a variable', '$D', 'deploy.$D'],
+]) {
+  test(`deploy with ${name} is refused`, () => rejects(svc(`    deploy: ${deploy}\n`), needle));
+}
+
+// Interpolation: `$VAR` counts, not only `${VAR}`.
+for (const ref of ['$IMG', '${IMG:-evil/x}', 'ghcr.io/o/r:$TAG']) {
+  test(`interpolation: image ${ref} is refused`, () =>
+    rejects(`services:\n  app:\n    image: "${ref}"\n`, '"image" is chosen at install time'));
+}
+for (const key of ['privileged', 'network_mode', 'pid', 'cap_add', 'security_opt', 'env_file', 'user']) {
+  test(`interpolation: ${key}: $VAR without braces is refused`, () =>
+    rejects(svc(`    ${key}: $P\n`), `"${key}" is chosen at install time`));
+}
+test('interpolation: a variable in a long-form env_file path is refused', () =>
+  rejects(svc('    env_file: [{path: "${P:-/etc/shadow}"}]\n'), '"env_file" is chosen at install time'));
+for (const entry of ['"$X:/x"', '{type: bind, source: $X, target: /x}', '{type: "${T:-bind}", source: data, target: /x}', '{type: volume, source: data, target: $X}']) {
+  test(`interpolation: volume ${entry} is refused`, () =>
+    rejects(svc(`    volumes: [${entry}]\n`), 'a volume is assembled at install time'));
+}
+for (const [where, text] of [
+  ['volume driver', withVolume('{driver: $D}')],
+  ['volume name', withVolume('{name: $N}')],
+  ['volume external', withVolume('{external: $E}')],
+  ['network driver', withNetwork('{driver: $D}')],
+  ['network name', withNetwork('{name: $N}')],
+  ['network external', withNetwork('{external: $E}')],
+]) {
+  test(`interpolation: ${where} is refused`, () => rejects(text, 'is chosen at install time'));
+}
+for (const section of ['secrets', 'configs']) {
+  for (const file of ['${P:-/etc/shadow}', '$P']) {
+    test(`interpolation: ${section} file ${file} is refused`, () =>
+      rejects(`${svc('')}${section}:\n  s: {file: "${file}"}\n`, '"file" is chosen at install time'));
+  }
+}
+test('interpolation: $$ is a literal dollar, not a variable', () =>
+  clean(svc('    env_file: ./price$$list.env\n')));
+
+// Volumes: no driver, no driver_opts.
+for (const opts of [
+  '{type: none, o: bind, device: /}',
+  '{type: "${C:-none}", o: "${A:-bi}nd", device: "${B:-/}"}',
+  '{type: $C, o: $A, device: $B}',
+  '{type: overlay, device: overlay, o: "lowerdir=/etc,upperdir=/tmp/u,workdir=/tmp/w"}',
+  '{type: proc, device: proc}',
+  '{type: ext4, device: /dev/sda1}',
+  '{o: rbind, device: /}',
+  '{type: nfs, o: "addr=127.0.0.1", device: ":/"}',
+]) {
+  test(`volumes: driver_opts ${opts} are refused`, () =>
+    rejects(withVolume(`{driver_opts: ${opts}}`), 'driver_opts are not allowed'));
+}
+test('volumes: a third-party driver is refused', () => rejects(withVolume('{driver: evil/plugin}'), 'driver "evil/plugin"'));
+
+// Host paths: every absolute one, however it is spelled.
+for (const p of ['/', '//', '//etc', '/./etc', '//var/lib/docker', '/srv', '/mnt', '/opt', '/data', '/tmp', '/DATA', '~/.ssh']) {
+  test(`host path ${p} is refused, short and long form`, () => {
+    rejects(svc(`    volumes: ["${p}:/x"]\n`), 'sensitive host path');
+    rejects(svc(`    volumes: [{type: bind, source: "${p}", target: /x}]\n`), 'sensitive host path');
+  });
+}
+test('host path: a scalar volumes value is checked too', () => rejects(svc('    volumes: "/:/x"\n'), 'sensitive host path'));
+for (const file of ['//etc/shadow', '/tmp/x', '~/.ssh/id_rsa']) {
+  test(`host path: secret file ${file} is refused`, () =>
+    rejects(`${svc('')}secrets:\n  s: {file: "${file}"}\n`, 'sensitive host path'));
+}
+test('host path: env_file in the home folder is refused', () =>
+  rejects(svc('    env_file: "~/.x"\n'), 'env_file reads outside'));
+
+// Networks.
+for (const driver of ['macvlan', 'ipvlan']) {
+  test(`networks: ${driver} is refused`, () => rejects(withNetwork(`{driver: ${driver}}`), 'bypasses network isolation'));
+}
+// Already refused before the sweep (the platform let these through); kept so it stays so.
+for (const def of ['{external: true, name: host}', '{name: host}']) {
+  test(`networks: ${def} is refused`, () => rejects(withNetwork(def), 'pre-existing docker network'));
+}
+
+test('an anchor that contains itself does not hang the build', () => {
+  // Took 3^100 steps: one app repo could stall the unattended rebuild for every app.
+  // Run in a child process, because a test cannot time out its own synchronous loop.
+  const url = new URL('../validate-compose.mjs', import.meta.url).href;
+  const code = `import { validateCompose } from ${JSON.stringify(url)};
+    validateCompose('x: &a [*a, *a, *a]\\nservices:\\n  a:\\n    env_file: &b [*b, *b]\\n    security_opt: &c [*c]\\n');`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { timeout: 10_000, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.error?.message ?? r.stderr);
 });

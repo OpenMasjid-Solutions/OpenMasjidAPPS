@@ -12,7 +12,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateSource, rawBase, validateAssetPath, validateManifestFields, LIMITS } from '../registry-validate.mjs';
+import { validateSource, rawBase, validateAssetPath, validateManifestFields, hostPortProblems, LIMITS } from '../registry-validate.mjs';
 
 const SHA = 'a32816bf5e3e3576b4a0bcfb400713b12383e98f';
 const ok = (src) => assert.deepEqual(validateSource(src), [], `expected ${JSON.stringify(src)} to be accepted`);
@@ -208,59 +208,59 @@ mOK('a full, realistic manifest', {
   ],
   ports: [{ container: 80, label: 'Web interface' }],
 });
-mOK('a bare minimum manifest', { name: 'A', version: '1' });
-mOK('a multi-line markdown description', { name: 'A', version: '1', description: 'a\n\nb\n- c\n' });
+mOK('a bare minimum manifest', { name: 'A', version: '1.0.0' });
+mOK('a multi-line markdown description', { name: 'A', version: '1.0.0', description: 'a\n\nb\n- c\n' });
 
 // name / version - required by the platform contract (CLAUDE.md 2.3).
-mBad('a numeric name', { name: 123, version: '1' }, 'must be a string');
-mBad('an object name', { name: { en: 'x' }, version: '1' }, 'must be a string');
-mBad('a list name', { name: ['x'], version: '1' }, 'must be a string, got a list');
-mBad('a blank name', { name: '   ', version: '1' }, 'must not be blank');
-mBad('a missing name', { version: '1' }, 'is required');
+mBad('a numeric name', { name: 123, version: '1.0.0' }, 'must be a string');
+mBad('an object name', { name: { en: 'x' }, version: '1.0.0' }, 'must be a string');
+mBad('a list name', { name: ['x'], version: '1.0.0' }, 'must be a string, got a list');
+mBad('a blank name', { name: '   ', version: '1.0.0' }, 'must not be blank');
+mBad('a missing name', { version: '1.0.0' }, 'is required');
 mBad('a missing version', { name: 'A' }, 'is required');
-mBad('a newline in the name', { name: 'A\nB', version: '1' }, 'single line');
+mBad('a newline in the name', { name: 'A\nB', version: '1.0.0' }, 'single line');
 
 test('APPS-014 a numeric name used to crash the build at sort time', () => {
   // apps.sort() does a.name.localeCompare(b.name); a number has no localeCompare.
   assert.throws(() => (123).localeCompare('x'), TypeError);
-  assert.ok(validateManifestFields({ name: 123, version: '1' }).length, 'must be caught before the sort');
+  assert.ok(validateManifestFields({ name: 123, version: '1.0.0' }).length, 'must be caught before the sort');
 });
 
 // Length caps - set well above the largest live value (biggest description ~1.7 KB).
-mOK('a description at exactly the cap', { name: 'A', version: '1', description: 'x'.repeat(LIMITS.description) });
-mBad('a description one byte over the cap', { name: 'A', version: '1', description: 'x'.repeat(LIMITS.description + 1) }, 'over the');
-mBad('an over-long tagline', { name: 'A', version: '1', tagline: 'x'.repeat(LIMITS.tagline + 1) }, 'over the');
+mOK('a description at exactly the cap', { name: 'A', version: '1.0.0', description: 'x'.repeat(LIMITS.description) });
+mBad('a description one byte over the cap', { name: 'A', version: '1.0.0', description: 'x'.repeat(LIMITS.description + 1) }, 'over the');
+mBad('an over-long tagline', { name: 'A', version: '1.0.0', tagline: 'x'.repeat(LIMITS.tagline + 1) }, 'over the');
 
 // settings - the platform writes these to .env as KEY=VALUE (CLAUDE.md 7).
-mBad('settings as a map', { name: 'A', version: '1', settings: { K: 'v' } }, 'must be a list');
-mBad('a setting that is not an object', { name: 'A', version: '1', settings: ['K'] }, 'must be an object');
-mBad('a key that is not an env-var name', { name: 'A', version: '1', settings: [{ key: '9x', label: 'L' }] }, 'environment-variable name');
-mBad('a key with a dash', { name: 'A', version: '1', settings: [{ key: 'A-B', label: 'L' }] }, 'environment-variable name');
-mBad('a duplicate key', { name: 'A', version: '1', settings: [{ key: 'K', label: 'a' }, { key: 'K', label: 'b' }] }, 'duplicates');
-mBad('a missing label', { name: 'A', version: '1', settings: [{ key: 'K' }] }, 'label is required');
-mBad('an unknown type', { name: 'A', version: '1', settings: [{ key: 'K', label: 'L', type: 'colour' }] }, 'is unknown');
-mBad('select with no options', { name: 'A', version: '1', settings: [{ key: 'K', label: 'L', type: 'select' }] }, 'options');
-mBad('select with an empty options list', { name: 'A', version: '1', settings: [{ key: 'K', label: 'L', type: 'select', options: [] }] }, 'options');
-mBad('a newline in a default (.env line injection)', { name: 'A', version: '1', settings: [{ key: 'K', label: 'L', default: 'a\nEXTRA=1' }] }, 'single line');
-mBad('a carriage return in a default', { name: 'A', version: '1', settings: [{ key: 'K', label: 'L', default: 'a\rB' }] }, 'single line');
-mBad('an object default', { name: 'A', version: '1', settings: [{ key: 'K', label: 'L', default: { a: 1 } }] }, 'must be a scalar');
-mOK('a boolean default', { name: 'A', version: '1', settings: [{ key: 'K', label: 'L', type: 'boolean', default: false }] });
-mOK('a numeric default', { name: 'A', version: '1', settings: [{ key: 'K', label: 'L', type: 'number', default: 12 }] });
+mBad('settings as a map', { name: 'A', version: '1.0.0', settings: { K: 'v' } }, 'must be a list');
+mBad('a setting that is not an object', { name: 'A', version: '1.0.0', settings: ['K'] }, 'must be an object');
+mBad('a key that is not an env-var name', { name: 'A', version: '1.0.0', settings: [{ key: '9x', label: 'L' }] }, 'environment-variable name');
+mBad('a key with a dash', { name: 'A', version: '1.0.0', settings: [{ key: 'A-B', label: 'L' }] }, 'environment-variable name');
+mBad('a duplicate key', { name: 'A', version: '1.0.0', settings: [{ key: 'K', label: 'a' }, { key: 'K', label: 'b' }] }, 'duplicates');
+mBad('a missing label', { name: 'A', version: '1.0.0', settings: [{ key: 'K' }] }, 'label is required');
+mBad('an unknown type', { name: 'A', version: '1.0.0', settings: [{ key: 'K', label: 'L', type: 'colour' }] }, 'is unknown');
+mBad('select with no options', { name: 'A', version: '1.0.0', settings: [{ key: 'K', label: 'L', type: 'select' }] }, 'options');
+mBad('select with an empty options list', { name: 'A', version: '1.0.0', settings: [{ key: 'K', label: 'L', type: 'select', options: [] }] }, 'options');
+mBad('a newline in a default (.env line injection)', { name: 'A', version: '1.0.0', settings: [{ key: 'K', label: 'L', default: 'a\nEXTRA=1' }] }, 'single line');
+mBad('a carriage return in a default', { name: 'A', version: '1.0.0', settings: [{ key: 'K', label: 'L', default: 'a\rB' }] }, 'single line');
+mBad('an object default', { name: 'A', version: '1.0.0', settings: [{ key: 'K', label: 'L', default: { a: 1 } }] }, 'must be a scalar');
+mOK('a boolean default', { name: 'A', version: '1.0.0', settings: [{ key: 'K', label: 'L', type: 'boolean', default: false }] });
+mOK('a numeric default', { name: 'A', version: '1.0.0', settings: [{ key: 'K', label: 'L', type: 'number', default: 12 }] });
 
 // ports - CLAUDE.md 2.3 says [{ container: number, label?: string }].
-mBad('a string port', { name: 'A', version: '1', ports: [{ container: '80' }] }, 'integer from 1 to 65535');
-mBad('port 0', { name: 'A', version: '1', ports: [{ container: 0 }] }, 'integer from 1 to 65535');
-mBad('a negative port', { name: 'A', version: '1', ports: [{ container: -1 }] }, 'integer from 1 to 65535');
-mBad('a port above 65535', { name: 'A', version: '1', ports: [{ container: 70000 }] }, 'integer from 1 to 65535');
-mBad('a fractional port', { name: 'A', version: '1', ports: [{ container: 80.5 }] }, 'integer from 1 to 65535');
-mBad('ports as a map', { name: 'A', version: '1', ports: { container: 80 } }, 'must be a list');
-mOK('valid ports', { name: 'A', version: '1', ports: [{ container: 1 }, { container: 65535, label: 'x' }] });
+mBad('a string port', { name: 'A', version: '1.0.0', ports: [{ container: '80' }] }, 'integer from 1 to 65535');
+mBad('port 0', { name: 'A', version: '1.0.0', ports: [{ container: 0 }] }, 'integer from 1 to 65535');
+mBad('a negative port', { name: 'A', version: '1.0.0', ports: [{ container: -1 }] }, 'integer from 1 to 65535');
+mBad('a port above 65535', { name: 'A', version: '1.0.0', ports: [{ container: 70000 }] }, 'integer from 1 to 65535');
+mBad('a fractional port', { name: 'A', version: '1.0.0', ports: [{ container: 80.5 }] }, 'integer from 1 to 65535');
+mBad('ports as a map', { name: 'A', version: '1.0.0', ports: { container: 80 } }, 'must be a list');
+mOK('valid ports', { name: 'A', version: '1.0.0', ports: [{ container: 1 }, { container: 65535, label: 'x' }] });
 
 // icon / screenshots
-mBad('an icon that traverses out of the repo', { name: 'A', version: '1', icon: '../../../evil/x.svg' }, '..');
-mBad('an absolute icon URL', { name: 'A', version: '1', icon: 'https://evil.example/x.svg' }, 'not a URL');
-mBad('screenshots as a string', { name: 'A', version: '1', screenshots: 'screenshots/1.svg' }, 'must be a list');
-mBad('a screenshot that traverses', { name: 'A', version: '1', screenshots: ['ok.svg', '../../x.svg'] }, '..');
+mBad('an icon that traverses out of the repo', { name: 'A', version: '1.0.0', icon: '../../../evil/x.svg' }, '..');
+mBad('an absolute icon URL', { name: 'A', version: '1.0.0', icon: 'https://evil.example/x.svg' }, 'not a URL');
+mBad('screenshots as a string', { name: 'A', version: '1.0.0', screenshots: 'screenshots/1.svg' }, 'must be a list');
+mBad('a screenshot that traverses', { name: 'A', version: '1.0.0', screenshots: ['ok.svg', '../../x.svg'] }, '..');
 
 // ── APPS-024: the stripe-account setting type ──────────────────────────────────
 // Found by the 2026-08-18 audit. docs/BUILDING_AN_APP.md §7 tells a Stripe app author
@@ -294,4 +294,27 @@ test('APPS-024 stripe-account needs no options list, unlike select', () => {
   );
   const sel = validateManifestFields({ name: 'X', version: '1.0.0', settings: [{ key: 'K', label: 'L', type: 'select' }] });
   assert.ok(sel.some((p) => p.includes('needs a non-empty "options" list')), JSON.stringify(sel));
+});
+
+// --- 2026-12 sweep: version, select default, host ports --------------------
+for (const v of ['banana', '1', '1.2', 'v1.2.3', '1.2.3.4', 'latest']) {
+  mBad(`version ${v}`, { name: 'A', version: v }, 'must be semver');
+}
+for (const v of ['1.2.3', '0.11.0-dev.1', '2.0.0+build.4']) mOK(`version ${v}`, { name: 'A', version: v });
+
+const select = (extra) => ({ name: 'A', version: '1.0.0', settings: [{ key: 'K', label: 'L', type: 'select', ...extra }] });
+mBad('a select default that is not an option', select({ options: ['a', 'b'], default: 'zzz' }), 'is not one of its "options"');
+mOK('a select default that is an option', select({ options: ['a', 'b'], default: 'b' }));
+mOK('a numeric select default', select({ options: [1, 2], default: '2' }));
+mOK('a blank select default (nothing pre-selected)', select({ options: ['a'], default: '' }));
+
+const ports = (list) => hostPortProblems(`services:\n  app:\n    image: n\n    ports: ${list}\n`);
+for (const p of ['["22:22"]', '["80:8080"]', '["0.0.0.0:443:443"]', '["53:53/udp"]', '["1000-1010:1000-1010"]', '["[::1]:22:22"]', '[{published: 22, target: 22}]', '[{published: "80", target: 80}]']) {
+  test(`host port ${p} is refused`, () => assert.match(ports(p).join(), /use 1024 or higher/));
+}
+for (const p of ['["8080:80"]', '["1024:22"]', '["80"]', '[80]', '["127.0.0.1::80"]', '["${HOST_PORT:-8080}:80"]', '[{target: 80}]']) {
+  test(`host port ${p} is accepted`, () => assert.deepEqual(ports(p), []));
+}
+test('host ports: an unreadable or empty compose does not throw', () => {
+  for (const t of ['', 'services:\n', 'a: [unclosed', 'services:\n  app: text\n']) assert.deepEqual(hostPortProblems(t), []);
 });

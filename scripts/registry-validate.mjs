@@ -22,6 +22,7 @@
  * Split out of build-catalog.mjs so it is unit-testable: importing that script
  * runs the whole build.
  */
+import { parse } from 'yaml';
 
 // A GitHub "owner/repo". GitHub itself allows only [A-Za-z0-9._-] in each part.
 // No slashes beyond the single separator, so no traversal and no authority change.
@@ -156,6 +157,9 @@ const SETTING_TYPES = new Set(['text', 'select', 'number', 'password', 'boolean'
 // The platform writes answers to .env as KEY=VALUE, so a key must be a valid
 // environment-variable name.
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// MAJOR.MINOR.PATCH with an optional prerelease/build suffix. The platform finds
+// updates by comparing versions, so one it cannot order means updates never appear.
+const SEMVER_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
 
 /**
  * Validate the manifest fields copied into a catalog entry.
@@ -187,6 +191,9 @@ export function validateManifestFields(m) {
   // sorted on with localeCompare, so a non-string used to crash the build.
   str('name', true);
   str('version', true);
+  if (typeof m.version === 'string' && m.version.trim() && !SEMVER_RE.test(m.version)) {
+    problems.push(`manifest "version" must be semver like 1.2.3 (got ${JSON.stringify(m.version)})`);
+  }
   for (const k of ['tagline', 'author', 'license', 'description']) str(k, false);
 
   if (m.settings != null) {
@@ -213,6 +220,8 @@ export function validateManifestFields(m) {
         }
         if (f.type === 'select' && (!Array.isArray(f.options) || !f.options.length)) {
           problems.push(`${at} is type "select" so it needs a non-empty "options" list`);
+        } else if (f.type === 'select' && f.default != null && f.default !== '' && !f.options.map(String).includes(String(f.default))) {
+          problems.push(`${at}.default ${JSON.stringify(f.default)} is not one of its "options"`);
         }
         if (f.default != null) {
           if (typeof f.default === 'object') {
@@ -250,5 +259,39 @@ export function validateManifestFields(m) {
     else m.screenshots.forEach((s, i) => problems.push(...validateAssetPath(`screenshots[${i}]`, s)));
   }
 
+  return problems;
+}
+
+/**
+ * Host ports below 1024 that a compose publishes (CLAUDE.md §4C). They belong to the
+ * machine itself: SSH, DNS, the dashboard. The CONTAINER side may be any port, so a
+ * manifest's `ports: [{ container: 80 }]` is fine.
+ *
+ * A port taken from a setting (`${HOST_PORT:-8080}:80`) is skipped: it is the admin's
+ * answer, and the platform handles conflicts. An unparseable compose is reported by
+ * validateCompose(), so it yields nothing here.
+ */
+export function hostPortProblems(composeText) {
+  let services;
+  try {
+    services = parse(composeText)?.services;
+  } catch {
+    return [];
+  }
+  const problems = [];
+  for (const [name, svc] of Object.entries(services ?? {})) {
+    for (const entry of Array.isArray(svc?.ports) ? svc.ports : []) {
+      let host;
+      if (entry && typeof entry === 'object') host = String(entry.published ?? '');
+      else {
+        // [ip:]host:container[/proto] — the host part is the second from the right.
+        const parts = String(entry).split('/')[0].split(':');
+        host = parts.length > 1 ? parts[parts.length - 2] : '';
+      }
+      if (/^\d+(-\d+)?$/.test(host) && parseInt(host, 10) < 1024) {
+        problems.push(`service "${name}": publishes host port ${host} — use 1024 or higher (CLAUDE.md §4C)`);
+      }
+    }
+  }
   return problems;
 }

@@ -128,13 +128,12 @@ calls *in* to, not an app that calls out, and it is deliberately never tunnelled
 `catalog.json` on `main` is fetched directly by every masjid with **no deploy step in between**, so
 the build is the gate. It **fails** — not warns — on any of:
 
-- **A dangerous compose.** `scripts/validate-compose.mjs` parses the YAML and rejects `privileged`,
-  every host namespace (`network_mode: host`, `pid`, `ipc`, `userns_mode`, `cgroup`, `uts`),
-  `cap_add`, `devices`, `device_cgroup_rules`, `security_opt: …unconfined`, `group_add` of
-  root/docker, mounting the Docker socket, sensitive host paths or any path escaping the app folder,
-  `extends`/`include`, `volumes_from`, external or platform-reserved networks, reserved discovery
-  labels, and `cgroup_parent`. It is kept in **lockstep with the platform's own install-time check**,
-  so *passes the catalog build* == *safe to install*.
+- **A dangerous compose.** `scripts/validate-compose.mjs` parses the YAML and accepts only an
+  allowlist of service keys, so `privileged`, host namespaces, devices, `use_api_socket`, `provider`,
+  hooks and anything Compose adds later are refused by default. It also refuses every absolute host
+  path, volume drivers and `driver_opts`, external networks and volumes, reserved discovery labels,
+  and variables in any position that decides what the app can reach. The same rules must hold in the
+  platform's own install-time check, so that *passes the catalog build* == *safe to install*.
 - **An unsafe registry entry.** A `..` segment or URL punctuation in `repo`/`ref`/`dev_ref`/`path`
   would redirect a commit-pinned entry at a different repository while still looking pinned.
 - **A manifest that breaks the platform contract.** Wrong types, over-long fields, a bad `id`,

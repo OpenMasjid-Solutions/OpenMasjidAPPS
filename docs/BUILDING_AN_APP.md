@@ -106,7 +106,7 @@ auto-published `catalog.json`. These rules keep that supply chain safe. The cata
    > rather than the tag, so it fetched the corrected commit.
    >
    > If your tag is already wrong, do not move it — tags are immutable by convention here. Cut the
-   > next patch release, or tell the catalog maintainer which commit to pin.
+   > next patch release: the catalog build refuses a `commit:` that is not the one the tag is on.
 
 2. **Treat any Fabric SSO/session value as an IDENTITY assertion, never a credential.** The Fabric
    answer to *"is the current viewer the platform admin?"* is the **only** thing it tells you. Never
@@ -120,11 +120,11 @@ auto-published `catalog.json`. These rules keep that supply chain safe. The cata
    so your app's `OPENMASJID_APP_SECRET` and the forwarded session cookie are **not sent in cleartext**.
    Never downgrade an `https` base URL to `http`.
 
-4. **Least-privilege compose (no exceptions).** No `privileged`; no host namespaces
-   (`network_mode: host`, `pid: host`, `ipc: host`, …); no Docker-socket mount
-   (`/var/run/docker.sock`); no sensitive host bind-mounts (`/etc`, `/root`, `/var`, `/`, or any `..`
-   escape). The platform's consent gate **refuses or hard-warns** on these at install (and the catalog
-   build rejects them at PR time) — so an app that needs them simply won't install. Use **named
+4. **Least-privilege compose (no exceptions).** Services may use only an allowlist of keys
+   (`ALLOWED_SERVICE_KEYS` in [`validate-compose.mjs`](../scripts/validate-compose.mjs)); anything else,
+   such as `container_name`, `privileged`, `network_mode` or `devices`, is refused. So are absolute host paths,
+   volume `driver_opts`, `security_opt` other than `no-new-privileges:true`, host ports below 1024, and
+   variables in `image:`, `volumes:` or a label's name. The full list is in [`CLAUDE.md` §4C](../CLAUDE.md). Use **named
    volumes** + `environment:` instead (see §4).
 
 5. **HTTPS is required ONLY if your app uses Stripe.** Stripe's in-person M2 reader (Stripe Terminal
@@ -864,8 +864,8 @@ Two things follow from that near-miss:
 - **A bump committed straight to `main` desynchronises `dev`.** The next release cut from `dev` then
   carries *older* pins for your app and silently rolls masjids back. The catalog now fails the build
   if that would happen, but the cure is to route bumps through `dev` in the first place.
-- **`ref` is a label; `commit` is the truth.** If they disagree — because your tag predates the
-  digest fix (§2b.1) — pin the commit that has the correct digest and say so in the PR.
+- **`ref` and `commit` must agree.** `commit` is what gets fetched, and the build fails if it is not the
+  commit your tag is on. If your tag predates the digest fix (§2b.1), cut the next patch release.
 
 **The dev channel needs no PR.** `dev_ref: dev` follows your dev branch on its own and rebuilds
 hourly; see §8b.

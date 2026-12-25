@@ -27,7 +27,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { validateCompose } from './validate-compose.mjs';
-import { validateSource, rawBase, validateManifestFields } from './registry-validate.mjs';
+import { validateSource, rawBase, validateManifestFields, hostPortProblems } from './registry-validate.mjs';
 import { capabilityFields, capabilityProblems } from './capabilities.mjs';
 import { parseCommands, isReservedAppId, COMMANDS_CAPABILITY, RESERVED_APP_ID_WORDS } from './commands.mjs';
 import {
@@ -194,6 +194,10 @@ function parseAlertsManifest(id, alerts) {
       fail(`${id}: each alert needs a kebab-case "id" (a-z, 0-9, -)`);
     }
     if (typeof label !== 'string' || !label.trim()) fail(`${id}: alert "${aid}" needs a "label"`);
+    // The platform cuts at 200 too, so an admin sees the sentence stop part-way through.
+    if (typeof description === 'string' && description.trim().length > 200) {
+      warn(`${id}: alert "${aid}" has a ${description.trim().length}-character description — admins see only the first 200. Shorten it in the app's manifest.yaml.`);
+    }
     if (seen.has(aid)) fail(`${id}: duplicate alert id "${aid}"`);
     seen.add(aid);
     out.push({
@@ -250,12 +254,14 @@ async function fetchText(url) {
 // at, so a maintainer can copy that SHA into registry.yaml for an immutable pin.
 // Uses the public GitHub commits API; returns null if unreachable/rate-limited —
 // never hard-fails (the build must work offline-ish and without a token).
-async function resolveRefToSha(repo, ref) {
+// `missing` is returned instead when GitHub says the ref definitely does not exist (422).
+async function resolveRefToSha(repo, ref, { missing = null } = {}) {
   try {
     const res = await fetch(`https://api.github.com/repos/${repo}/commits/${encodeURIComponent(ref)}`, {
       headers: { Accept: 'application/vnd.github.sha' },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
+    if (res.status === 422) return missing;
     if (!res.ok) return null;
     const sha = (await res.text()).trim();
     return COMMIT_SHA_RE.test(sha) ? sha : null;
@@ -471,6 +477,21 @@ for (const entry of entries) {
     );
   }
 
+  // `commit` is what gets fetched and `ref` is what a reviewer reads, so they have to be
+  // the same release. Otherwise a PR could show one version and ship another.
+  if (ref != null && pin != null) {
+    const tagged = await resolveRefToSha(repo, String(ref), { missing: 'missing' });
+    if (tagged === null) {
+      warn(`${id}: could not check that "commit" is the commit "${ref}" points at (GitHub unreachable or rate-limited)`);
+    } else if (tagged !== String(pin)) {
+      fail(
+        tagged === 'missing'
+          ? `${id}: "ref" ${ref} does not exist in ${repo}`
+          : `${id}: "ref" ${ref} is at ${tagged}, but "commit" says ${pin} — they must be the same release`,
+      );
+    }
+  }
+
   // Pick this channel's address. On dev, `dev_ref` wins over the stable pin —
   // otherwise the dev channel would just republish stable.
   const stableDeclared = pin != null ? String(pin) : String(ref);
@@ -630,6 +651,19 @@ for (const entry of entries) {
     fail(`${id}: docker-compose.yml has disallowed settings:\n   - ${composeCheck.errors.join('\n   - ')}\n   See docs/BUILDING_AN_APP.md §2b (Security requirements).`);
   }
   for (const w of composeCheck.warnings) warn(`${id}: compose: ${w}`);
+  const portProblems = hostPortProblems(composeText);
+  if (portProblems.length) fail(`${id}: docker-compose.yml: ${portProblems.join('; ')}`);
+
+  // A dev entry's images were checked before it was chosen; a stable one's never were,
+  // so a mistyped digest reached every masjid as a failed install. Only a definitive
+  // "not there" counts. On dev this is a warning: one app must not take the channel down.
+  if (!isDevChannel || usedFallback) {
+    for (const imageRef of imageRefsIn(composeText)) {
+      if ((await imageExists(imageRef)) === false) {
+        (isDevChannel ? warn : fail)(`${id}: image "${imageRef}" does not exist in its registry — installing it would fail`);
+      }
+    }
+  }
 
   // FIX B — warn on any image: that isn't digest-pinned (@sha256:<hex>). A pinned
   // tag is not enough: a tag can be moved to repoint at a different, backdoored
@@ -798,5 +832,5 @@ writeFileSync('catalog.json', JSON.stringify({ apps: clean }, null, 2) + '\n');
 console.log(`✓ Built catalog.json with ${clean.length} app(s) for the ${channel} channel.`);
 if (warnings > 0) {
   // Surface, but don't fail — these are supply-chain hardening nudges, not errors.
-  console.warn(`⚠ ${warnings} security warning(s) above. Immutable commit-SHA pins (registry.yaml) and digest-pinned images are the integrity controls for the unattended hourly rebuild.`);
+  console.warn(`⚠ ${warnings} warning(s) above. Immutable commit-SHA pins (registry.yaml) and digest-pinned images are the integrity controls for the unattended hourly rebuild.`);
 }

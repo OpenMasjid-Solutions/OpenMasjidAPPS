@@ -23,6 +23,10 @@ on:
     branches: [main, dev]
     paths:
       - 'registry.yaml'
+      # A hand-edited catalog.json is live the moment it lands on main, so rebuild it
+      # straight away rather than at the next scheduled run. The bot's own push matches
+      # too: that run finds nothing to change and stops there.
+      - 'catalog.json'
       - 'scripts/**'
       - 'package.json'
       - '.github/workflows/build-catalog.yml'
@@ -145,7 +149,7 @@ jobs:
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
 
       # `npm ci` not `npm install`: install is free to resolve a newer version
@@ -157,15 +161,16 @@ jobs:
       # Gate the publish on the checks. catalog.json on main IS the production
       # artifact, so the safety gate (scripts/validate-compose.mjs) must be proven
       # working BEFORE anything is regenerated and pushed. (APPS-020)
-      # lint also reads OPENMASJID_CHANNEL: on main it fails if the committed
-      # catalog.json still holds dev content.
-      - run: npm run lint
-
       - run: npm test
 
       # Builds this branch's channel (OPENMASJID_CHANNEL above). On main the build
       # fails outright if a dev ref or dev-tagged image would be published.
       - run: npm run build
+
+      # After the build, so it checks the file about to be pushed. Before it, a bad
+      # catalog.json already on the branch would stop the rebuild that repairs it.
+      # lint reads OPENMASJID_CHANNEL: on main it also refuses dev content.
+      - run: npm run lint
 
       # This step auto-commits and pushes catalog.json with no human review (cron +
       # repository_dispatch run unattended). That makes the registry pins the only

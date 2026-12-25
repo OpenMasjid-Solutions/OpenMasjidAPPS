@@ -103,6 +103,35 @@ test('an alert description over 200 characters warns', () => {
 test('an alert description of exactly 200 characters does not warn', () =>
   assert.doesNotMatch(build({ manifest: alert(200) }).out, /⚠/));
 
+// --- app-to-app grants --------------------------------------------------------
+// `fabric` reaches catalog.json in the manifest's own shape. OpenMasjidOS flattens it into
+// `fabricProvides`/`fabricConsumes` in its install record; those are not catalog keys.
+for (const [name, fabric] of [
+  ['display: timetable and topology, reads appeals', { provides: [{ capability: 'timetable' }, { capability: 'topology' }], consumes: ['donations/appeals'] }],
+  ['donations: appeals, reads billing', { provides: [{ capability: 'appeals' }], consumes: ['students/billing'] }],
+  ['kiosk: topology beside an existing consumes', { provides: [{ capability: 'topology' }], consumes: ['students/billing'] }],
+  ['students: billing only', { provides: [{ capability: 'billing' }] }],
+  ['companion: consumes only', { consumes: ['display/timetable', 'donations/appeals'] }],
+]) {
+  test(`fabric grants reach the catalog unchanged — ${name}`, () => {
+    const r = build({ manifest: `fabric: ${JSON.stringify(fabric)}\n` });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.apps[0].fabric, fabric);
+    assert.equal('fabricProvides' in r.apps[0] || 'fabricConsumes' in r.apps[0], false);
+  });
+}
+// Each of these is refused by the platform's parseFabric at install too.
+for (const [fabric, needle] of [
+  ['{provides: [topology]}', /needs a kebab-case "capability"/],
+  ['{provides: [{capability: Topology}]}', /needs a kebab-case "capability"/],
+  ['{provides: {capability: topology}}', /fabric\.provides must be a list/],
+  ['{provides: [{capability: commands}]}', /"commands" is reserved/],
+  ['{consumes: [appeals]}', /must be "<app-id>\/<capability>"/],
+  ['{consumes: [{capability: donations/appeals}]}', /must be "<app-id>\/<capability>"/],
+]) {
+  test(`fabric ${fabric} fails the build`, () => fails(build({ manifest: `fabric: ${fabric}\n` }), needle));
+}
+
 // --- the validators are wired in ---------------------------------------------
 test('an unsafe compose fails the build', () =>
   fails(build({ compose: `services:\n  app:\n    image: ghcr.io/o/app:1.0.0@${DIGEST}\n    use_api_socket: true\n` }), /use_api_socket/));

@@ -50,17 +50,17 @@ apps:
     repo: OpenMasjid-Solutions/OpenMasjidDisplay
     ref: v0.71.0                                 # v0.71.0 — the October security update (Node.js 22.23.4), and the control panel working from outside the masjid when opened from the OpenMasjidOS dashboard. Adhan and Iqamah can each have their own sound, with a Play button to hear it first; the printed calendar marks the days the Iqamah changes; and a Pi screen that loses its server keeps showing the timetable. Plus everything from v0.70.0, the Raspberry Pi release. One-click install; commit below is the immutable pin, and the app compose pins the @sha256 image digest
     commit: ad158c7c2d0ce3286bed87dcae946db8ba624d60
-    dev_ref: dev                                 # dev channel — tracks the app's dev branch (:dev image)
+    dev_ref: dev                                 # dev channel — tracks the app's dev branch (exact -dev.N image tag)
   - id: donations
     repo: OpenMasjid-Solutions/OpenMasjidDonations
     ref: v0.45.0                                 # v0.45.0 — the October security update (Node.js 22.23.4 and fixes to the web server underneath). From outside the masjid the admin panel opens only from the OpenMasjidOS dashboard, behind its two-step sign-in; the Donations password is never offered to the internet, on any install. Plus everything from v0.44.0. One-click install; commit below is the immutable pin, and the app compose pins the @sha256 image digest
     commit: bc7cdfe99bc718ff01f2b3e69b6c52d7377e5d05
-    dev_ref: dev                                 # dev channel — tracks the app's dev branch (:dev image)
+    dev_ref: dev                                 # dev channel — tracks the app's dev branch (exact -dev.N image tag)
   - id: kiosk
     repo: OpenMasjid-Solutions/OpenMasjidKiosk
     ref: v0.14.0                                 # v0.14.0 — the admin panel looks like the OpenMasjidOS dashboard (theme, colours, Arabic/Urdu direction), Hijri dates in the masjid's own time zone, and security and money fixes (Ugandan shillings were charged at a hundredth). Update tablets after installing. Plus everything from v0.13.0. One-click install; commit below is the immutable pin, and the app compose pins the @sha256 image digest
     commit: bdf30953d77933102c251ba52f17e347e77a660e
-    dev_ref: dev                                 # dev channel — tracks the app's dev branch (:dev image)
+    dev_ref: dev                                 # dev channel — tracks the app's dev branch (exact -dev.N image tag)
   - id: openwa
     repo: OpenMasjid-Solutions/OpenMasjidWA
     ref: v0.2.0                                  # v0.2.0 — a WhatsApp number the masjid can send from. This is a transport, not something a volunteer opens day to day: OpenMasjidOS keeps ONE paced send queue for the whole masjid and asks this gateway to send, so the apps that have something to say (the madrasah app first) ask OpenMasjidOS, and nothing else in the masjid talks to WhatsApp directly. No app ever sees this gateway's key. Read the warnings before linking a number, because they are real and they are not ours to soften: this is an UNOFFICIAL WhatsApp client, the linked number CAN be restricted or banned, and a masjid should link a DEDICATED number it can afford to lose — never the masjid's main line. It is also a heavy app. The safer of its two engines works by running a real headless Chromium, which is exactly why WhatsApp finds it harder to tell from a person, and it costs roughly 300-500 MB of memory continuously for as long as the number stays linked; on a 2 GB Raspberry Pi budget for that before installing. The lighter engine (baileys, ~30-80 MB) is offered as a setting and carries a HIGHER ban risk, which the install dialog says plainly. Setting it up is one install, then one detour: OpenWA cannot create OR start a session from configuration and its session id is a UUID it mints itself, so the admin opens this app once, creates a session, presses Start, presses View and copies the full Session ID into OpenMasjidOS > Settings > WhatsApp — after which linking the number, and everything else, happens in OpenMasjidOS. The Start click is not optional and v0.1.1 exists because the first instructions left it out: a created-but-not-started session refuses to link and the only thing the admin sees is "gateway returned 400". Kept on the masjid's own network on purpose: it holds a live, logged-in WhatsApp session, so it is deliberately NOT offered over the internet. This repo is PACKAGING ONLY — the software is OpenWA by rmyndharis (MIT), run unmodified; upstream's own compose cannot be catalogued because it builds from source, mounts the host Docker socket and attaches to pre-existing volumes and networks. v0.2.0 brings the gateway itself up to OpenWA 0.21.0, three upstream releases on, and carries the two fixes the development channel has been running since: the setup steps now include the Start click, without which a session refuses to link and the admin only ever sees "gateway returned 400"; and WhatsApp privacy ids (@lid), which carry no phone number, are resolved back to a number so admin commands can match the sender against the authorised list. Nothing a masjid has set up needs redoing — the linked number, the gateway key and the session all survive an app update. Commit below is the immutable pin, and the compose pins the @sha256 image digest (multi-arch: amd64 + arm64)
@@ -70,7 +70,7 @@ apps:
     repo: OpenMasjid-Solutions/OpenMasjidStudents
     ref: v0.52.0                                 # v0.52.0 — the October security update (Node.js 22.23.4), a real student record, and admissions. Admins can work from anywhere by opening Students from the OpenMasjidOS dashboard; an admin password is never accepted from the internet. Plus everything from v0.51.0. One-click install; commit below is the immutable pin, and the app compose pins the @sha256 image digest
     commit: 604d70e1aa1b5d68559bed0e0a78bc4a498b4c0a
-    dev_ref: dev                                 # dev channel — tracks the app's dev branch (:dev image)
+    dev_ref: dev                                 # dev channel — tracks the app's dev branch (exact -dev.N image tag)
   # Delisted 2026-08-01: parking-attendant (SyButter/OpenMasjidParkingAttendant).
   # It was the only entry whose compose did not digest-pin its image, so the tag it
   # referenced could be moved to different content and every masjid would pull that
@@ -90,14 +90,13 @@ apps:
   # - id: announcements-board
   #   repo: OpenMasjid-Solutions/openmasjid-announcements-board
   #   ref: v1.0.0
-
-# Coming-soon teasers — apps that aren't released yet (no repo/image). They show
-# in the App Store with a "Coming soon" badge and can't be installed. Metadata
-# only here; when one ships, give it a repo + tag and move it up into `apps:`.
   - id: companion
     repo: OpenMasjid-Solutions/OpenMasjidCompanion
     ref: v0.3.0                                  # v0.3.0 — the October security update (Node.js 22.23.4), and the admin panel from outside the masjid when opened from the OpenMasjidOS dashboard. Plus everything from v0.2.0. One-click install; commit below is the immutable pin, and the app compose pins the @sha256 image digest
     commit: e2c7a6c8d7c110925ae2294dbfb962663b10f5b7
     dev_ref: dev                                 # dev channel — tracks the app's dev branch (exact -dev.N image tag)
 
+# Coming-soon teasers — apps that aren't released yet (no repo/image). They show
+# in the App Store with a "Coming soon" badge and can't be installed. Metadata
+# only here; when one ships, give it a repo + tag and move it up into `apps:`.
 coming_soon: []

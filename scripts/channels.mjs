@@ -198,9 +198,8 @@ export function compareVersions(a, b) {
  * dashboard, which is what happened on 2026-08-05 when the dev catalog went
  * unrebuilt while three apps shipped stable releases.
  *
- * Equal versions are fine and are the normal case: a moving `:dev` tag publishes
- * new content under an unchanged version string, and the platform compares
- * channels rather than version numbers.
+ * Equal versions pass HERE because this only rules out a downgrade. devEntryProblems()
+ * is what requires a prerelease version of its own from a dev entry.
  *
  * Returns true when `devVersion` may be published on the dev channel. An
  * unparseable pair returns false — refuse to claim freshness we cannot establish,

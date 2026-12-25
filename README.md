@@ -120,7 +120,7 @@ Full normative contract: [docs/BUILDING_AN_APP.md §7](./docs/BUILDING_AN_APP.md
 
 Of the six listed apps, all five masjid-facing ones declare `sso`, `domain` and the app-to-app
 broker; four add `notifications`, `https` and `whatsapp`; three use `stripe` and `email`; and
-three offer admin `commands`. **`openwa` opts into nothing** — it is the gateway the platform
+four offer admin `commands`. **`openwa` opts into nothing** — it is the gateway the platform
 calls *in* to, not an app that calls out, and it is deliberately never tunnelled.
 
 ## What the build refuses
@@ -131,7 +131,7 @@ the build is the gate. It **fails** — not warns — on any of:
 - **A dangerous compose.** `scripts/validate-compose.mjs` parses the YAML and accepts only an
   allowlist of service keys, so `privileged`, host namespaces, devices, `use_api_socket`, `provider`,
   hooks and anything Compose adds later are refused by default. It also refuses every absolute host
-  path, volume drivers and `driver_opts`, external networks and volumes, reserved discovery labels,
+  path, volume and network drivers and `driver_opts`, external networks and volumes, reserved discovery labels,
   and variables in any position that decides what the app can reach. The same rules must hold in the
   platform's own install-time check, so that *passes the catalog build* == *safe to install*.
 - **An unsafe registry entry.** A `..` segment or URL punctuation in `repo`/`ref`/`dev_ref`/`path`
@@ -196,7 +196,8 @@ hand.
        commit: <40-char SHA>  # the immutable SHA that tag is at
        dev_ref: dev           # optional — only if your repo has a dev branch
    ```
-4. Open a PR **into `dev`**. CI validates your repo and rebuilds `catalog.json` automatically.
+4. Open a PR **into `dev`**. CI lints the entry on the PR. Once it is merged, the
+   build fetches and validates your repo and rebuilds `catalog.json`.
 
 ## `examples/`
 

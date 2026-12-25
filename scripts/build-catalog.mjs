@@ -511,9 +511,7 @@ for (const entry of entries) {
       // THE FRESHNESS FLOOR. The dev channel must never offer a version older than
       // stable — to a masjid that reads as an app DOWNGRADE. An app's dev branch can
       // legitimately fall behind its own release (a hotfix cut on main and not merged
-      // down), so peek at the stable version and prefer whichever is newer. Equal is
-      // fine and is the normal case: a moving `:dev` tag ships new content under an
-      // unchanged version string.
+      // down), so peek at the stable version and prefer whichever is newer.
       const stablePeek = await loadFrom(id, repo, path, stableDeclared, {
         allowMissing: true,
         mutableIsExpected: true, // the real load below warns; don't warn twice

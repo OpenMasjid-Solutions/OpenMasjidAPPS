@@ -18,7 +18,7 @@
  *
  * Where the two disagree, "passes the catalog build" stops meaning "installs
  * cleanly", and a masjid discovers the difference at install time. Keep them in step:
- * the clamps (label 80, description 200, argument.label 40) and the emit shape are
+ * the clamps (label 80, description 600, argument.label 40) and the emit shape are
  * part of the contract, not incidental.
  *
  * THROW on a wrong type or a missing required field; TRUNCATE on length. That
@@ -58,7 +58,20 @@ export const RESERVED_COMMAND_IDS = new Set(['help', 'yes', 'no', 'cancel', 'sto
 export const MAX_APP_COMMANDS = 12;
 
 /** Clamps. Part of the contract — the platform applies exactly these. */
-export const COMMAND_LIMITS = { label: 80, description: 200, argumentLabel: 40 };
+export const COMMAND_LIMITS = { label: 80, description: 600, argumentLabel: 40 };
+
+/**
+ * A command's or an alert's description as an admin reads it: whole, or cut after a whole
+ * word, with "…" to say so. Mirrors OpenMasjidOS `shortened` (apps/manager.ts).
+ */
+export function shortened(text) {
+  const max = COMMAND_LIMITS.description;
+  const said = text.trim();
+  if (said.length <= max) return said;
+  // One character more tells whether the last word is whole. No space at all: a cut is all there is.
+  const words = said.slice(0, max).replace(/\s+\S*$/, '');
+  return `${words.length < max ? words : said.slice(0, max - 1)}…`;
+}
 
 /**
  * Validate + normalise a manifest `commands:` list.
@@ -133,7 +146,7 @@ export function parseCommands(commands, appId) {
     out.push({
       id,
       label: label.trim().slice(0, COMMAND_LIMITS.label),
-      description: typeof description === 'string' ? description.trim().slice(0, COMMAND_LIMITS.description) : undefined,
+      description: typeof description === 'string' ? shortened(description) : undefined,
       argument: arg,
       confirm: confirm === true ? true : undefined,
     });

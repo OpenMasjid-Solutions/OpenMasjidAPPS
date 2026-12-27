@@ -94,14 +94,17 @@ test('on dev, a stable fallback with a missing image warns: one app must not tak
 
 // --- alert descriptions ------------------------------------------------------
 const alert = (n) => `alerts:\n  - id: a\n    label: A\n    description: ${'x'.repeat(n)}\n`;
-test('an alert description over 200 characters warns', () => {
-  const r = build({ manifest: alert(201) });
+test('an alert description over 600 characters warns', () => {
+  const r = build({ manifest: alert(601) });
   assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /⚠ app: alert "a" has a 201-character description/);
-  assert.equal(r.apps[0].alerts[0].description.length, 200);
+  assert.match(r.out, /⚠ app: alert "a" has a 601-character description — admins see only the first 600/);
+  assert.equal(r.apps[0].alerts[0].description, `${'x'.repeat(599)}…`);
 });
-test('an alert description of exactly 200 characters does not warn', () =>
-  assert.doesNotMatch(build({ manifest: alert(200) }).out, /⚠/));
+test('an alert description of exactly 600 characters is kept whole and does not warn', () => {
+  const r = build({ manifest: alert(600) });
+  assert.doesNotMatch(r.out, /⚠/);
+  assert.equal(r.apps[0].alerts[0].description, 'x'.repeat(600));
+});
 
 // --- app-to-app grants --------------------------------------------------------
 // `fabric` reaches catalog.json in the manifest's own shape. OpenMasjidOS flattens it into

@@ -721,7 +721,7 @@ commands:
 - `id` is kebab-case, **not all digits** (`!display 2` must only ever mean "the second option"),
   not one of `help` `yes` `no` `cancel` `stop`, and unique within your app.
 - `label` is required; `description` is optional text. Over-long values are **truncated**
-  (label 80, description 200, `argument.label` 40) — a wrong *type* is a hard error.
+  (label 80, description 600, `argument.label` 40) — a wrong *type* is a hard error.
 - `argument` must be an **object with a `label`**. `argument: true` and `argument: "message"` are
   **rejected, not coerced** — `true` reads like "takes an argument" but carries no label, and
   accepting it would mean silently discarding whatever a volunteer typed while telling them it
@@ -784,7 +784,7 @@ the admin's toggle, then delivers to the admin's **email + webhook**.
 alerts:
   - id: reader-offline            # kebab-case, stable — this is what you POST
     label: Card reader offline
-    description: A payment reader stopped responding.
+    description: A payment reader stopped responding. # up to 600 characters
 ```
 
 ```

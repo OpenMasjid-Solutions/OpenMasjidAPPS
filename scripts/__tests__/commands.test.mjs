@@ -153,7 +153,21 @@ test('a missing label is a hard error, but an over-long one is truncated', () =>
 
 test('a non-string description is refused; a long one is truncated', () => {
   boom([{ id: 'a', label: 'A', description: 42 }], /"description" that is not text/);
-  assert.equal(ok([{ id: 'a', label: 'A', description: 'D'.repeat(500) }])[0].description.length, COMMAND_LIMITS.description);
+  assert.equal(ok([{ id: 'a', label: 'A', description: 'D'.repeat(700) }])[0].description.length, 600);
+  assert.equal(COMMAND_LIMITS.description, 600);
+});
+
+test('a description is kept whole up to 600, and a longer one ends after a whole word', () => {
+  // The same cases as OpenMasjidOS fabric-secret.test.ts: the two cuts must agree.
+  const says = (description) => ok([{ id: 'a', label: 'A', description }])[0].description;
+  assert.equal(says('w'.repeat(600)), 'w'.repeat(600));
+  const words = Array.from({ length: 200 }, (_, i) => `word${i}`);
+  const cut = says(words.join(' '));
+  assert.ok(cut.length <= 600 && cut.length > 580 && cut.endsWith('…'), cut);
+  const kept = cut.slice(0, -1).split(' ');
+  assert.deepEqual(kept, words.slice(0, kept.length));
+  assert.equal(says(`${'w'.repeat(599)} next`), `${'w'.repeat(599)}…`, 'a word that just fits is kept');
+  assert.equal(says('w'.repeat(700)), `${'w'.repeat(599)}…`, 'no space anywhere: still not too long');
 });
 
 test('an over-long argument label is truncated to 40, not 80', () => {

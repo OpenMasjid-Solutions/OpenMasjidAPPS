@@ -29,7 +29,7 @@ import { parse } from 'yaml';
 import { validateCompose } from './validate-compose.mjs';
 import { validateSource, rawBase, validateManifestFields, hostPortProblems } from './registry-validate.mjs';
 import { capabilityFields, capabilityProblems } from './capabilities.mjs';
-import { parseCommands, isReservedAppId, COMMANDS_CAPABILITY, RESERVED_APP_ID_WORDS } from './commands.mjs';
+import { parseCommands, isReservedAppId, shortened, COMMAND_LIMITS, COMMANDS_CAPABILITY, RESERVED_APP_ID_WORDS } from './commands.mjs';
 import {
   resolveChannel,
   isStableRef,
@@ -194,16 +194,16 @@ function parseAlertsManifest(id, alerts) {
       fail(`${id}: each alert needs a kebab-case "id" (a-z, 0-9, -)`);
     }
     if (typeof label !== 'string' || !label.trim()) fail(`${id}: alert "${aid}" needs a "label"`);
-    // The platform cuts at 200 too, so an admin sees the sentence stop part-way through.
-    if (typeof description === 'string' && description.trim().length > 200) {
-      warn(`${id}: alert "${aid}" has a ${description.trim().length}-character description — admins see only the first 200. Shorten it in the app's manifest.yaml.`);
+    // The platform cuts at the same length, so an admin never sees the rest.
+    if (typeof description === 'string' && description.trim().length > COMMAND_LIMITS.description) {
+      warn(`${id}: alert "${aid}" has a ${description.trim().length}-character description — admins see only the first ${COMMAND_LIMITS.description}. Shorten it in the app's manifest.yaml.`);
     }
     if (seen.has(aid)) fail(`${id}: duplicate alert id "${aid}"`);
     seen.add(aid);
     out.push({
       id: aid,
       label: label.trim().slice(0, 80),
-      description: typeof description === 'string' ? description.trim().slice(0, 200) : undefined,
+      description: typeof description === 'string' ? shortened(description) : undefined,
     });
   }
   return out.length ? out : undefined;

@@ -86,7 +86,8 @@ catalogs — one per branch:
 
 `registry.yaml` holds **both** addresses per app and is identical on both branches; the branch being
 built decides which column is used. An app with no `dev_ref` still appears on the dev channel — it
-falls back to its stable release. Nothing unreleased can reach the stable catalog: the build, the
+falls back to its stable release. An app with **only** a `dev_ref` has no release yet: it is listed on
+the dev channel alone, and the stable build skips it. Nothing unreleased can reach the stable catalog: the build, the
 linter and CI each refuse it. Details in [`CLAUDE.md` §3b](CLAUDE.md) and
 [docs/BUILDING_AN_APP.md §8b](./docs/BUILDING_AN_APP.md).
 
@@ -196,6 +197,7 @@ hand.
        commit: <40-char SHA>  # the immutable SHA that tag is at
        dev_ref: dev           # optional — only if your repo has a dev branch
    ```
+   No release yet? Give only `dev_ref`, and the app is listed on the dev channel alone.
 4. Open a PR **into `dev`**. CI lints the entry on the PR. Once it is merged, the
    build fetches and validates your repo and rebuilds `catalog.json`.
 

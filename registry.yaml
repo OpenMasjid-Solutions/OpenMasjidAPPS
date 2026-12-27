@@ -12,7 +12,7 @@
 #
 #   - id:      <app-id>              # kebab-case, must equal the app's manifest id
 #     repo:    <owner>/<repo>        # the app's own GitHub repository
-#     ref:     v1.0.0                # STABLE channel — the published release TAG
+#     ref:     v1.0.0                # STABLE channel — the published release TAG (omit until the first release)
 #     commit:  <40-char SHA>         # RECOMMENDED — the immutable SHA that tag is at
 #     dev_ref: dev                   # OPTIONAL — DEV channel; a branch (moves)
 #     path:    subdir                # OPTIONAL — if manifest.yaml isn't at the repo root
@@ -25,6 +25,11 @@
 # still appears on the dev channel — it falls back to its stable release, with a
 # build notice. A dev ref or a dev-tagged image can never be published on main: the
 # build fails loudly. See CLAUDE.md "Channels".
+#
+# NOT RELEASED YET? List the app with `dev_ref:` and leave out `ref:` and `commit:`. It
+# is then on the dev channel ONLY: the stable build skips it with a notice. It has no
+# release to fall back to, so if its dev build breaks the dev entry rules it is left out
+# of the dev catalog, with a warning, until fixed. To release it, add `ref:` + `commit:`.
 #
 # Pin to a `commit:` (a full 40-char hex commit SHA) for security. Tags and
 # branches are MUTABLE — a compromised or turned-malicious app-repo owner can move

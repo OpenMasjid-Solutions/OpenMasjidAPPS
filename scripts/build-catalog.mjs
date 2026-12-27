@@ -27,7 +27,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { validateCompose } from './validate-compose.mjs';
-import { validateSource, rawBase, validateManifestFields, hostPortProblems } from './registry-validate.mjs';
+import { validateSource, isDevOnly, rawBase, validateManifestFields, hostPortProblems } from './registry-validate.mjs';
 import { capabilityFields, capabilityProblems } from './capabilities.mjs';
 import { parseCommands, isReservedAppId, shortened, COMMAND_LIMITS, COMMANDS_CAPABILITY, RESERVED_APP_ID_WORDS } from './commands.mjs';
 import {
@@ -430,6 +430,8 @@ const seen = new Set();
 // What each app resolved to versus its stable release, so the freshness invariant
 // can be asserted over the whole catalog once it is built (not just per entry).
 const versionLedger = [];
+// Dev-only entries left out of a stable build, checked against the published catalog below.
+const skippedDevOnly = [];
 
 for (const entry of entries) {
   // Two channel columns, one schema (CLAUDE.md "Channels"):
@@ -467,14 +469,23 @@ for (const entry of entries) {
   // with one schema, so a bad release pin is caught by whichever channel builds
   // first. `ref` must be a release tag (or a SHA): a branch name here would make
   // main's catalog silently follow a moving branch, which is what `dev_ref` is for.
-  if (ref == null && pin == null) {
-    fail(`${id}: needs a "ref" (the published release tag) or an immutable "commit" SHA`);
+  const devOnly = isDevOnly(entry);
+  if (ref == null && pin == null && !devOnly) {
+    fail(`${id}: needs a "ref" (the published release tag) or an immutable "commit" SHA — or a "dev_ref" alone, for an app with no release yet`);
   }
   if (ref != null && !isStableRef(String(ref))) {
     fail(
       `${id}: "ref" is the STABLE channel and must be a published release tag (e.g. v1.2.3) or a ` +
         `40-char commit SHA — got "${ref}". To track a branch, put it in "dev_ref" (dev channel only).`,
     );
+  }
+
+  // Not released yet, so there is nothing for stable to publish. Skipped before any
+  // fetch: an unfinished app cannot leak into the stable catalog or fail its build.
+  if (devOnly && !isDevChannel) {
+    skippedDevOnly.push(id);
+    notice(`${id}: only has a dev_ref (no release yet) — skipped on the stable channel.`);
+    continue;
   }
 
   // `commit` is what gets fetched and `ref` is what a reviewer reads, so they have to be
@@ -494,7 +505,7 @@ for (const entry of entries) {
 
   // Pick this channel's address. On dev, `dev_ref` wins over the stable pin —
   // otherwise the dev channel would just republish stable.
-  const stableDeclared = pin != null ? String(pin) : String(ref);
+  const stableDeclared = devOnly ? null : String(pin ?? ref);
   let src = null;
   let stableVersion = null;
   if (isDevChannel && devRef) {
@@ -504,15 +515,18 @@ for (const entry of entries) {
       // catalog down for one app — but say so loudly, because this app is NOT
       // shipping dev content and someone expected it to.
       warn(
-        `${id}: dev_ref "${devRef}" does not exist in ${repo} (HTTP 404) — the dev catalog is falling ` +
-          `back to the stable release "${stableDeclared}". Create that branch in the app repo, or drop dev_ref.`,
+        `${id}: dev_ref "${devRef}", or its manifest.yaml/docker-compose.yml, does not exist in ${repo} (HTTP 404) — ` +
+          (devOnly
+            ? `this app has no stable release to fall back to, so it is left out of the dev catalog.`
+            : `the dev catalog is falling back to the stable release "${stableDeclared}". Create that branch in the app repo, or drop dev_ref.`),
       );
     } else {
       // THE FRESHNESS FLOOR. The dev channel must never offer a version older than
       // stable — to a masjid that reads as an app DOWNGRADE. An app's dev branch can
       // legitimately fall behind its own release (a hotfix cut on main and not merged
       // down), so peek at the stable version and prefer whichever is newer.
-      const stablePeek = await loadFrom(id, repo, path, stableDeclared, {
+      // A dev-only app has no stable version, so it has nothing to be behind.
+      const stablePeek = devOnly ? null : await loadFrom(id, repo, path, stableDeclared, {
         allowMissing: true,
         mutableIsExpected: true, // the real load below warns; don't warn twice
         manifestOnly: true,
@@ -557,8 +571,11 @@ for (const entry of entries) {
         }
         if (problems.length) {
           warn(
-            `${id}: dev entry does not meet the dev channel contract, so the dev catalog is serving the ` +
-              `stable release ${JSON.stringify(stableVersion)} instead:\n     - ${problems.join('\n     - ')}\n` +
+            `${id}: dev entry does not meet the dev channel contract, so ` +
+              (devOnly
+                ? `it is left out of the dev catalog (it has no stable release to fall back to)`
+                : `the dev catalog is serving the stable release ${JSON.stringify(stableVersion)} instead`) +
+              `:\n     - ${problems.join('\n     - ')}\n` +
               `     Fix in ${repo}@${devRef}: publish the dev image under its exact manifest version ` +
               `(e.g. "<image>:X.Y.Z-dev.N") and reference that tag — not ":dev" — for every service. ` +
               `See docs/BUILDING_AN_APP.md §8b.`,
@@ -568,6 +585,8 @@ for (const entry of entries) {
       }
     }
   }
+  // Left out rather than failed: one unfinished app must not take the dev channel down.
+  if (!src && devOnly) continue;
   let usedFallback = false;
   if (!src) {
     if (isDevChannel) {
@@ -801,6 +820,13 @@ if (!isDevChannel) {
     warn(`could not read the published stable catalog to check for downgrades (${e.message}) — regression check skipped`);
   }
   if (published) {
+    // Deleting a released app's "ref"/"commit" by mistake now reads as "dev-only", which
+    // would quietly delist it for every masjid.
+    for (const id of skippedDevOnly) {
+      if (published.apps?.some((a) => a?.id === id && a.comingSoon !== true)) {
+        warn(`${id}: is on the stable channel today, but its registry entry has no "ref"/"commit", so this build REMOVES it. If that is not intended, restore them in registry.yaml.`);
+      }
+    }
     const regressions = findVersionRegressions(clean, published.apps);
     if (regressions.length) {
       const lines = regressions.map((r) => `${r.id}: ${r.from} → ${r.to}`);

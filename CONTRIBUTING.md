@@ -9,7 +9,8 @@ authoritative contract) and [docs/BUILDING_AN_APP.md](./docs/BUILDING_AN_APP.md)
   `dev`** — never `main`. Your app lives in its **own** public repo and must meet the requirements
   in CLAUDE.md §4 and the **Security requirements** in docs/BUILDING_AN_APP.md §2b (digest-pinned
   image, least-privilege compose, etc.). One entry carries both channels: `ref`/`commit` is the
-  stable release tag, `dev_ref` an optional branch for the development channel.
+  stable release tag, `dev_ref` an optional branch for the development channel. An app
+  with no release yet may have `dev_ref` alone, and is then listed on the development channel only.
 - **Tooling/docs/examples:** improvements to the build script, docs, or the reference apps under
   `examples/`.
 

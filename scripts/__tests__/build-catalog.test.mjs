@@ -31,12 +31,12 @@ const MOCK = `data:text/javascript,${encodeURIComponent(`
   };`)}`;
 
 /** Build with a healthy app, plus whatever `over` changes. Returns { status, out, apps }. */
-function build({ channel = 'main', over = {}, manifest = '', compose = '', devRef = '' } = {}) {
+function build({ channel = 'main', over = {}, manifest = '', compose = '', registry = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'omos-build-'));
   try {
     writeFileSync(
       join(dir, 'registry.yaml'),
-      `apps:\n  - id: app\n    repo: o/app\n    ref: v1.0.0\n    commit: ${PIN}\n${devRef}`,
+      `apps:\n  - id: app\n    repo: o/app\n    ref: v1.0.0\n    commit: ${PIN}\n${registry}`,
     );
     const table = {
       [TAG]: [200, PIN],
@@ -140,3 +140,75 @@ test('an unsafe compose fails the build', () =>
   fails(build({ compose: `services:\n  app:\n    image: ghcr.io/o/app:1.0.0@${DIGEST}\n    use_api_socket: true\n` }), /use_api_socket/));
 test('a system host port fails the build', () =>
   fails(build({ compose: `services:\n  app:\n    image: ghcr.io/o/app:1.0.0@${DIGEST}\n    ports: ["22:22"]\n` }), /host port 22/));
+
+// --- dev-only entries (dev_ref and no stable pin) ------------------------------
+// Built beside the healthy app, so each test also proves the other app is unaffected.
+const NEW_RAW = `https://raw.githubusercontent.com/o/new/${OTHER}/`;
+const NEW_IMAGE = 'https://ghcr.io/v2/o/new/manifests/0.1.0-dev.1';
+const PUBLISHED = 'https://raw.githubusercontent.com/OpenMasjid-Solutions/OpenMasjidAPPS/main/catalog.json';
+const newApp = (fields) => `  - id: new\n    repo: o/new\n${fields}`;
+const DEV_ONLY = newApp('    dev_ref: dev\n');
+const newCompose = (extra = '', tag = '0.1.0-dev.1') => [200, `services:\n  new:\n    image: ghcr.io/o/new:${tag}\n${extra}`];
+const NEW_OK = {
+  'https://api.github.com/repos/o/new/commits/dev': [200, OTHER],
+  [`${NEW_RAW}manifest.yaml`]: [200, 'id: new\nname: New\nversion: 0.1.0-dev.1\n'],
+  [`${NEW_RAW}docker-compose.yml`]: newCompose(),
+  [NEW_IMAGE]: [200, ''],
+};
+const ids = (r) => r.apps.map((a) => a.id);
+
+test('a dev-only entry is skipped on main with a notice, and nothing of it reaches the catalog', () => {
+  const r = build({ registry: DEV_ONLY, over: NEW_OK });
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(ids(r), ['app']);
+  assert.doesNotMatch(JSON.stringify(r.apps), /o\/new|dev\.1/);
+  assert.match(r.out, /· new: only has a dev_ref .* skipped on the stable channel/);
+  assert.doesNotMatch(r.out, /⚠/);
+});
+test('a dev-only app whose repo is broken or unreachable cannot fail the main build', () => {
+  const r = build({ registry: DEV_ONLY }); // nothing mocked: any fetch of it is a 500
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(ids(r), ['app']);
+});
+test('main warns when a skipped entry is an app masjids can install today', () => {
+  const r = build({ registry: DEV_ONLY, over: { [PUBLISHED]: [200, '{"apps":[{"id":"new","version":"1.0.0"}]}'] } });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /⚠ new: is on the stable channel today.*REMOVES it/);
+});
+test('a dev-only entry is built from its dev_ref on dev', () => {
+  const r = build({ channel: 'dev', registry: DEV_ONLY, over: NEW_OK });
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(ids(r), ['app', 'new']);
+  assert.equal(r.apps[1].version, '0.1.0-dev.1');
+  assert.match(r.out, /✓ new ← o\/new@b{40} \[dev\]/);
+});
+for (const [name, over, needle] of [
+  ['its dev_ref is a 404', { [`${NEW_RAW}manifest.yaml`]: [404, ''] }, /HTTP 404/],
+  ['its version is not a prerelease', { [`${NEW_RAW}manifest.yaml`]: [200, 'id: new\nname: New\nversion: 0.1.0\n'] }, /no prerelease suffix/],
+  ['its image uses a moving tag', { [`${NEW_RAW}docker-compose.yml`]: newCompose('', 'dev') }, /is tagged "dev"/],
+  ['its image is not published', { [NEW_IMAGE]: [404, ''] }, /does not exist in its registry yet/],
+]) {
+  test(`on dev, a dev-only entry is left out with a warning when ${name}`, () => {
+    const r = build({ channel: 'dev', registry: DEV_ONLY, over: { ...NEW_OK, ...over } });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(ids(r), ['app']);
+    assert.match(r.out, needle);
+    assert.match(r.out, /⚠ new: .*left out of the dev catalog/);
+  });
+}
+test('on dev, a dev-only entry still goes through the compose gate', () =>
+  fails(build({ channel: 'dev', registry: DEV_ONLY, over: { ...NEW_OK, [`${NEW_RAW}docker-compose.yml`]: newCompose('    privileged: true\n') } }), /new: docker-compose\.yml has disallowed settings/));
+test('on dev, a dev-only entry still goes through manifest validation', () =>
+  fails(build({ channel: 'dev', registry: DEV_ONLY, over: { ...NEW_OK, [`${NEW_RAW}manifest.yaml`]: [200, 'id: new\nversion: 0.1.0-dev.1\n'] } }), /manifest "name" is required/));
+test('on dev, a server error is a failure, not a reason to drop a dev-only app', () =>
+  fails(build({ channel: 'dev', registry: DEV_ONLY, over: { ...NEW_OK, [`${NEW_RAW}manifest.yaml`]: [500, ''] } }), /new: could not fetch manifest\.yaml/));
+for (const channel of ['main', 'dev']) {
+  for (const [name, fields, needle] of [
+    ['no ref, commit or dev_ref', '', /new: needs a "ref"/],
+    ['an unsafe dev_ref', '    dev_ref: dev/../../other\n', /"dev_ref" must not contain/],
+    ['a branch in ref beside a dev_ref', '    ref: dev\n    dev_ref: dev\n', /"ref" is the STABLE channel/],
+  ]) {
+    test(`an entry with ${name} fails the build (${channel})`, () =>
+      fails(build({ channel, registry: newApp(fields), over: NEW_OK }), needle));
+  }
+}

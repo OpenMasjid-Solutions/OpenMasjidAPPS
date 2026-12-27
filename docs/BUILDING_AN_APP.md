@@ -838,6 +838,9 @@ apps:
     dev_ref: dev           # OPTIONAL — DEV channel; omit if you have no dev branch
 ```
 
+**No release yet?** Leave out `ref` and `commit` and give only `dev_ref`. The app is then listed on
+the Development channel only; see §8b.
+
 CI fetches your repo, validates it, and regenerates `catalog.json`. Your app then appears in the
 store.
 
@@ -906,6 +909,11 @@ the moving `:dev` tag, the catalog names one build and installs another. A dev e
 fault is **not published**: the catalog serves your stable release on the dev channel instead, with a
 warning naming your repo.
 
+**An app with no release yet** may be listed with `dev_ref` alone. The stable catalog skips it. There
+is no stable release to fall back to, so where the rules above would serve one, the app is **left out**
+of the dev catalog, with a warning, until its dev branch is fixed. When you release it, add `ref` and
+`commit` (§8a) and it joins the stable channel.
+
 **Publish the image before the entry.** The catalog pins the exact tag, so if a dev entry lands
 before its image exists, a masjid on the Development channel gets a pull failure. Push the image,
 then let the catalog pick it up (hourly, or immediately via the dispatch below).
@@ -962,6 +970,7 @@ Notes:
       **no** `extends`/`include`, **no** discovery labels. (Rejected at build AND at install.)
 - [ ] Image is **digest-pinned** (`@sha256:…`), not just tagged, so a moved tag can't repoint it (§2b.1).
 - [ ] Registry `ref` is a **release tag**, never a branch; a branch belongs in `dev_ref` (§8b).
+      An app with no release yet has only `dev_ref`.
 - [ ] If shipping on the dev channel: `dev` branch exists; its `manifest.yaml` `version` is a
       prerelease (`X.Y.Z-dev.N`) that never equals the stable version; an image is published under
       that exact version; the dev compose references that exact tag (or a digest) for **every**

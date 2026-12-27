@@ -28,7 +28,7 @@ import { execFileSync } from 'node:child_process';
 import { join, extname, relative } from 'node:path';
 import { parse } from 'yaml';
 import { resolveChannel, isStableRef, isDevImageRef, imageTagOf, imageRefsIn, isDevVersion } from './channels.mjs';
-import { validateSource, hostPortProblems } from './registry-validate.mjs';
+import { validateSource, isDevOnly, hostPortProblems } from './registry-validate.mjs';
 import { validateCompose } from './validate-compose.mjs';
 
 const ROOT = process.cwd();
@@ -110,8 +110,8 @@ try {
       const at = `registry.yaml[${e && e.id}]`;
       if (!e || typeof e !== 'object') { fail(at, 'entry is not an object'); continue; }
       for (const p of validateSource({ repo: e.repo, ref: e.ref, path: e.path, dev_ref: e.dev_ref })) fail(at, p);
-      if (e.ref == null && e.commit == null && e.sha == null) {
-        fail(at, 'needs a "ref" (the published release tag) or an immutable "commit" SHA');
+      if (e.ref == null && e.commit == null && e.sha == null && !isDevOnly(e)) {
+        fail(at, 'needs a "ref" (the published release tag) or an immutable "commit" SHA — or a "dev_ref" alone, for an app with no release yet');
       }
       if (e.ref != null && !isStableRef(String(e.ref))) {
         fail(at, `"ref" must be a release tag (e.g. v1.2.3) or a 40-char commit SHA, not "${e.ref}" — a branch belongs in "dev_ref"`);

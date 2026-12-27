@@ -16,10 +16,10 @@ import { parse } from 'yaml';
 const LINT = fileURLToPath(new URL('../lint.mjs', import.meta.url));
 const workflow = (name) => parse(readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), 'utf8'));
 
-function lint(body, channel = 'main') {
+function lint(body, channel = 'main', apps = '[]') {
   const dir = mkdtempSync(join(tmpdir(), 'omos-lint-'));
   try {
-    writeFileSync(join(dir, 'registry.yaml'), '# SPDX-License-Identifier: AGPL-3.0-only\napps: []\n');
+    writeFileSync(join(dir, 'registry.yaml'), `# SPDX-License-Identifier: AGPL-3.0-only\napps: ${apps}\n`);
     const compose = `services:\n  app:\n    image: ghcr.io/o/r:1.0.0@sha256:${'a'.repeat(64)}\n${body}`;
     writeFileSync(join(dir, 'catalog.json'), JSON.stringify({ apps: [{ id: 'app', name: 'App', version: '1.0.0', compose }] }));
     const r = spawnSync(process.execPath, [LINT, '--channel', channel], { cwd: dir, encoding: 'utf8', timeout: 30_000 });
@@ -45,6 +45,26 @@ test('lint refuses a system host port committed to catalog.json', () => {
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /host port 22/);
 });
+
+// --- dev-only entries (dev_ref and no stable pin) ------------------------------
+for (const channel of ['main', 'dev']) {
+  test(`lint accepts a dev-only registry entry (${channel})`, () => {
+    const r = lint('', channel, '[{id: new, repo: o/new, dev_ref: dev}]');
+    assert.equal(r.status, 0, r.out);
+  });
+  for (const [name, fields, needle] of [
+    ['no ref, commit or dev_ref', '', /needs a "ref"/],
+    ['an empty dev_ref', ', dev_ref: ""', /needs a "ref"/],
+    ['an unsafe dev_ref', ', dev_ref: dev/../../other', /"dev_ref" must not contain/],
+    ['a branch in ref beside a dev_ref', ', ref: dev, dev_ref: dev', /"ref" must be a release tag/],
+  ]) {
+    test(`lint refuses an entry with ${name} (${channel})`, () => {
+      const r = lint('', channel, `[{id: new, repo: o/new${fields}}]`);
+      assert.equal(r.status, 1, r.out);
+      assert.match(r.out, needle);
+    });
+  }
+}
 
 test('CI: a change to catalog.json triggers a rebuild', () =>
   assert.ok(workflow('build-catalog.yml').on.push.paths.includes('catalog.json')));

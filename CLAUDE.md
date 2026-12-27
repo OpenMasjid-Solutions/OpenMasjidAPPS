@@ -176,9 +176,10 @@ apps:
     path: ""                                       # OPTIONAL — set if manifest.yaml isn't at repo root
 ```
 
-- **Every entry carries both channel addresses.** `ref`/`commit` is the stable column, `dev_ref` the
-  development one. One schema, identical on both branches; the branch being built decides which
-  column is used. See **§3b**.
+- **An entry carries both channel addresses.** `ref`/`commit` is the stable column, `dev_ref` the
+  development one. An app with no release yet may have **`dev_ref` alone** (a *dev-only* entry, §3b);
+  an entry with none of `ref`, `commit` or `dev_ref` fails. One schema, identical on both branches;
+  the branch being built decides which column is used. See **§3b**.
 - **`ref` and `commit` must name the same release.** The build fails if the tag points at another commit.
 - **`ref` must be a published release tag** (`v1.0.0`) or a 40-char SHA — **never a branch.** The
   build rejects a branch there. A branch belongs in `dev_ref`, which is the only place a moving ref
@@ -239,8 +240,20 @@ npm run build -- --channel dev      # or: OPENMASJID_CHANNEL=dev npm run build
 4. carry a **`dev_ref`** in `registry.yaml`.
 
 An app missing any of that still appears on the dev channel — it **falls back to its stable
-release**, with a warning (see "The dev entry contract" below). The dev channel always lists every
+release**, with a warning (see "The dev entry contract" below). The dev channel lists every released
 app.
+
+### Dev-only entries — an app with no release yet
+
+An entry with a `dev_ref` and no `ref`/`commit`/`sha` is listed on the dev channel only.
+
+- **Stable build:** skipped with a notice, before anything is fetched. It cannot reach
+  `main/catalog.json` or fail that build. If the app is on the stable channel today, the build warns that
+  it is being **removed**: a released app whose pins were deleted by mistake looks exactly like this.
+- **Dev build:** the same checks as any dev entry. There is no stable release to fall back to, so where
+  another app would fall back (a 404, or a broken dev entry contract), this one is **left out of the
+  dev catalog** with a ⚠ warning. An invalid manifest or unsafe compose still fails the build.
+- **Releasing it:** add `ref` + `commit`. Nothing else changes.
 
 ### Freshness — the dev channel must never be behind stable
 

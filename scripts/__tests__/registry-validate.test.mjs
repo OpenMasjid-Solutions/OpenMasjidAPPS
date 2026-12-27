@@ -12,7 +12,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateSource, rawBase, validateAssetPath, validateManifestFields, hostPortProblems, LIMITS } from '../registry-validate.mjs';
+import { validateSource, isDevOnly, rawBase, validateAssetPath, validateManifestFields, hostPortProblems, LIMITS } from '../registry-validate.mjs';
 
 const SHA = 'a32816bf5e3e3576b4a0bcfb400713b12383e98f';
 const ok = (src) => assert.deepEqual(validateSource(src), [], `expected ${JSON.stringify(src)} to be accepted`);
@@ -136,6 +136,21 @@ test('dev_ref gets exactly the same URL safety checks as ref', () => {
   for (const dev_ref of ['dev/../../other', '..', 'a..b', 'dev?x', 'dev#f', 'de v', 'de\tv', 'de\nv', '%2e%2e']) {
     bad({ repo: 'o/r', ref: 'v1.0.0', dev_ref }, '"dev_ref"');
   }
+});
+
+test('dev-only means a dev_ref and no stable pin of any kind', () => {
+  assert.equal(isDevOnly({ dev_ref: 'dev' }), true);
+  for (const pin of [{ ref: 'v1.0.0' }, { commit: SHA }, { sha: SHA }]) {
+    assert.equal(isDevOnly({ dev_ref: 'dev', ...pin }), false);
+  }
+  for (const dev_ref of [undefined, null, '']) assert.equal(isDevOnly({ dev_ref }), false);
+});
+
+test('a dev-only entry gets the same URL safety checks', () => {
+  ok({ repo: 'o/r', dev_ref: 'dev' });
+  bad({ repo: 'o/r', dev_ref: 'dev/../../other' }, '"dev_ref"');
+  bad({ repo: 'o/r', dev_ref: 'dev', path: '../x' }, '"path"');
+  bad({ repo: 'o/../r', dev_ref: 'dev' }, '"repo"');
 });
 
 test('a bad dev_ref is named as dev_ref, not as ref', () => {

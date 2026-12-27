@@ -97,6 +97,14 @@ export function validateSource({ repo, ref, path, dev_ref: devRef }) {
 }
 
 /**
+ * True for an entry with a `dev_ref` and no stable pin: an app that has no release yet.
+ * It is listed on the dev channel only and skipped on stable (CLAUDE.md §3b).
+ */
+export function isDevOnly({ ref, commit, sha, dev_ref: devRef }) {
+  return ref == null && commit == null && sha == null && Boolean(devRef);
+}
+
+/**
  * Build the raw.githubusercontent.com base URL for a repo/ref/subpath.
  * validateSource() MUST have passed first; this asserts that rather than trusting
  * it, so the traversal cannot be reintroduced by a caller that forgets to validate.

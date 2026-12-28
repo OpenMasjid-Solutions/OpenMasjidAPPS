@@ -46,7 +46,7 @@ single [`catalog.json`](./catalog.json) the platform fetches to populate its App
 | **[OpenMasjid Kiosk](https://github.com/OpenMasjid-Solutions/OpenMasjidKiosk)** | `donations` | Tap-to-donate kiosk for a wall-mounted tablet with a Stripe reader |
 | **[OpenMasjid Students](https://github.com/OpenMasjid-Solutions/OpenMasjidStudents)** | `admin` | Tuition & fees for a madrasa — pay online, at the kiosk, or in person |
 | **[OpenMasjid Companion](https://github.com/OpenMasjid-Solutions/OpenMasjidCompanion)** | `community` | The masjid's own app for the congregation — prayer times, announcements and notifications on a phone |
-| **[OpenMasjid WA](https://github.com/OpenMasjid-Solutions/OpenMasjidWA)** | `utilities` | A WhatsApp number the masjid can send from — packaging for [OpenWA](https://github.com/rmyndharis/OpenWA) (MIT), run unmodified |
+| **[OpenMasjid WA](https://github.com/OpenMasjid-Solutions/OpenMasjidGateways)** | `utilities` | A WhatsApp number the masjid can send from — packaging for [OpenWA](https://github.com/rmyndharis/OpenWA) (MIT), run unmodified |
 
 Categories are exactly: `displays` `donations` `community` `quran` `admin` `utilities`.
 
